@@ -62,6 +62,7 @@ describe("AdminDashboard", () => {
 
   it("routes manage shortcuts into the intended subsections", async () => {
     const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    const pushStateSpy = vi.spyOn(window.history, "pushState");
 
     render(<AdminDashboard leagueId="league-1" onNavigate={() => {}} />);
 
@@ -73,7 +74,7 @@ describe("AdminDashboard", () => {
       "",
       expect.stringContaining("manageTab=commissioner")
     );
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
+    expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
 
     fireEvent.click(screen.getByRole("button", { name: "League Setup" }));
     expect(replaceStateSpy).toHaveBeenLastCalledWith(
@@ -81,7 +82,7 @@ describe("AdminDashboard", () => {
       "",
       expect.stringContaining("manageTab=settings")
     );
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
+    expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
 
     fireEvent.click(screen.getByRole("button", { name: "Fields Manage field locations" }));
     expect(replaceStateSpy).toHaveBeenLastCalledWith(
@@ -89,6 +90,6 @@ describe("AdminDashboard", () => {
       "",
       expect.stringContaining("manageTab=fields")
     );
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
+    expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#manage"));
   });
 });

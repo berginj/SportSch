@@ -88,7 +88,7 @@ export default function CoachDashboard({ leagueId, setTab }) {
       <div className="page">
         <div className="card">
           <div className="card__header">
-            <div className="h1">Welcome, Coach</div>
+            <h1 className="h1">Welcome, Coach</h1>
             <div className="subtle">Your coach account is active and waiting on team assignment.</div>
           </div>
           <div className="callout callout--info mb-4">
@@ -147,7 +147,7 @@ export default function CoachDashboard({ leagueId, setTab }) {
     <div className="page">
       <div className="card">
         <div className="card__header">
-          <div className="h1">Coach Dashboard</div>
+          <h1 className="h1">Coach Dashboard</h1>
           <div className="subtle">Welcome back. Here is what is happening with your team.</div>
         </div>
         <div className="layoutStatRow">
@@ -193,7 +193,7 @@ export default function CoachDashboard({ leagueId, setTab }) {
       {dashboard.upcomingGames.length > 0 && (
         <div className="card">
           <div className="card__header">
-            <div className="h2">Upcoming Games</div>
+            <h2 className="h2">Upcoming Games</h2>
           </div>
           <div className="grid gap-3">
             {dashboard.upcomingGames.map((game, idx) => (
@@ -209,7 +209,7 @@ export default function CoachDashboard({ leagueId, setTab }) {
       {dashboard.upcomingGames.length === 0 && (
         <div className="card">
           <div className="card__header">
-            <div className="h2">Upcoming Games</div>
+            <h2 className="h2">Upcoming Games</h2>
           </div>
           <div className="callout callout--info">
             <div>No upcoming games scheduled in the next 30 days.</div>
@@ -227,7 +227,7 @@ function TeamSummaryCard({ team }) {
   return (
     <div className="card">
       <div className="card__header">
-        <div className="h2">My Team</div>
+        <h2 className="h2">My Team</h2>
         <span className="statusBadge">{team.division}</span>
       </div>
       <div className="h1 mb-1">
@@ -265,7 +265,7 @@ function ActionItemsCard({
   return (
     <div className="card">
       <div className="card__header">
-        <div className="h2">Action Items</div>
+        <h2 className="h2">Action Items</h2>
       </div>
       {!hasActions && (
         <div className="muted">No action items at this time.</div>
@@ -332,7 +332,7 @@ function QuickActionsPanel({ hasTeam, onOfferGameSlot, onBrowseAvailableSlots, o
   return (
     <div className="card">
       <div className="card__header">
-        <div className="h2">Quick Actions</div>
+        <h2 className="h2">Quick Actions</h2>
       </div>
       <div className="grid gap-2">
         {hasTeam && (

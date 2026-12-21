@@ -91,15 +91,7 @@ public class ScheduleExportTests
 
         var csv = ScheduleExport.BuildGameChangerCsv(assignments, fieldDetails);
 
-        // Check for quoted CSV headers
-        Assert.Contains("\"Date\"", csv);
-        Assert.Contains("\"Time\"", csv);
-        Assert.Contains("\"Home Team\"", csv);
-        Assert.Contains("\"Away Team\"", csv);
-        Assert.Contains("\"Location\"", csv);
-        Assert.Contains("\"Field\"", csv);
-        Assert.Contains("\"Game Type\"", csv);
-        Assert.Contains("\"Game Number\"", csv);
+        Assert.Equal("\"date\",\"time\",\"home\",\"away\",\"location\",\"duration\"", csv.Split('\n')[0].TrimEnd('\r'));
     }
 
     [Fact]
@@ -159,7 +151,7 @@ public class ScheduleExportTests
     }
 
     [Fact]
-    public void BuildGameChangerCsv_SeparatesLocationAndField()
+    public void BuildGameChangerCsv_CombinesLocationAndField()
     {
         var assignments = new List<ScheduleAssignment>
         {
@@ -181,12 +173,11 @@ public class ScheduleExportTests
 
         var csv = ScheduleExport.BuildGameChangerCsv(assignments, fieldDetails);
 
-        Assert.Contains("Oak Park", csv);
-        Assert.Contains("Field 1", csv);
+        Assert.Contains("\"Oak Park > Field 1\"", csv);
     }
 
     [Fact]
-    public void BuildGameChangerCsv_AssignsSequentialGameNumbers()
+    public void BuildGameChangerCsv_UsesIntegerDurationInsteadOfGameNumbers()
     {
         var assignments = new List<ScheduleAssignment>
         {
@@ -221,10 +212,19 @@ public class ScheduleExportTests
         var lines = csv.Split('\n');
         // Header + 2 data rows
         Assert.Equal(3, lines.Length);
-        // First game should have game number 1
-        Assert.Contains("\"1\"", lines[1]);
-        // Second game should have game number 2
-        Assert.Contains("\"2\"", lines[2]);
+        Assert.EndsWith("\"60\"", lines[1].TrimEnd('\r'));
+        Assert.EndsWith("\"60\"", lines[2].TrimEnd('\r'));
+    }
+
+    [Fact]
+    public void GameChangerBuildersMatchAndQuoteCombinedLocationAndTeamIds()
+    {
+        var assignments = new[] { new ScheduleAssignment("s", "2026-04-06", "18:05", "19:35", "park/field", "Home, A", "Away \"B\"", false) };
+        var fields = new Dictionary<string, FieldDetails> { ["park/field"] = new("Park, North", "Field \"1\"") };
+        var rows = new[] { new ScheduleExportRow("Game", "2026-04-06", "18:05", "19:35", "90", "Home, A", "Away \"B\"", "Park, North > Field \"1\"", "Scheduled") };
+        var expected = "\"date\",\"time\",\"home\",\"away\",\"location\",\"duration\"\n\"04/06/2026\",\"6:05 PM\",\"Home, A\",\"Away \"\"B\"\"\",\"Park, North > Field \"\"1\"\"\",\"90\"";
+        Assert.Equal(expected, ScheduleExport.BuildGameChangerCsv(assignments, fields).Replace("\r\n", "\n"));
+        Assert.Equal(expected, ScheduleExportCsv.BuildGameChanger(rows).Replace("\r\n", "\n"));
     }
 
     [Fact]

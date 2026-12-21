@@ -182,6 +182,31 @@ describe("CalendarPage", () => {
     expect(screen.queryByRole("dialog", { name: /Edit scheduled game/i })).not.toBeInTheDocument();
   });
 
+  it("shows result count and active filters and resets to the season defaults", async () => {
+    window.history.replaceState({}, "", "/?division=U12&showEvents=0#calendar");
+    window.location.search = "?division=U12&showEvents=0";
+    renderCalendarPage();
+    expect(await screen.findByText("1 result")).toBeInTheDocument();
+    expect(screen.getByLabelText("Active filters")).toHaveTextContent("Events hidden");
+    fireEvent.click(screen.getAllByRole("button", { name: "Reset filters" })[0]);
+    expect(screen.getByLabelText("Events")).toBeChecked();
+    expect(screen.queryByLabelText("Active filters")).not.toBeInTheDocument();
+    window.location.search = "";
+  });
+
+  it("defaults to SportsEngine and allows explicit GameChanger team selection", async () => {
+    window.history.replaceState({}, "", "/?status=Confirmed#calendar");
+    window.location.search = "?status=Confirmed";
+    renderCalendarPage({ me: { memberships: [{ leagueId: "league-1", role: "LeagueAdmin" }] } });
+    await screen.findByText("1 result");
+    expect(screen.getByLabelText("Export format")).toHaveValue("sportsengine");
+    fireEvent.change(screen.getByLabelText("Export format"), { target: { value: "gamechanger" } });
+    expect(screen.getByLabelText("GameChanger team")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("GameChanger team"), { target: { value: "TEAM-1" } });
+    expect(screen.getByLabelText("GameChanger team")).toHaveValue("TEAM-1");
+    window.location.search = "";
+  });
+
   it("shows eventDate events in week cards", async () => {
     mockCalendarApi({
       events: [

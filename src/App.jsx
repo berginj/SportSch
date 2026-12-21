@@ -4,6 +4,7 @@ import {
   readHashValue,
   readLocationSearchParams,
   replaceLocation,
+  navigateLocation,
   updateLocationSearch,
   subscribeToLocationChanges,
 } from "./lib/locationState";
@@ -83,13 +84,18 @@ export default function App() {
   const activeRole = (activeMembership?.role || "").trim();
   const canManage = isGlobalAdmin || activeRole === "LeagueAdmin";
   const pageFallback = <StatusCard title="Loading" message="Loading page..." />;
+  function navigateTab(next) {
+    if (next === tab) return;
+    navigateLocation(`#${next}`);
+    setTab(next);
+  }
 
   // Keyboard shortcuts
   useKeyboardShortcuts({
-    [COMMON_SHORTCUTS.GO_HOME]: () => setTab('home'),
-    [COMMON_SHORTCUTS.GO_CALENDAR]: () => setTab('calendar'),
-    [COMMON_SHORTCUTS.GO_MANAGE]: () => canManage && setTab('manage'),
-    [COMMON_SHORTCUTS.GO_ADMIN]: () => isGlobalAdmin && setTab('admin'),
+    [COMMON_SHORTCUTS.GO_HOME]: () => navigateTab('home'),
+    [COMMON_SHORTCUTS.GO_CALENDAR]: () => navigateTab('calendar'),
+    [COMMON_SHORTCUTS.GO_MANAGE]: () => canManage && navigateTab('manage'),
+    [COMMON_SHORTCUTS.GO_ADMIN]: () => isGlobalAdmin && navigateTab('admin'),
     [COMMON_SHORTCUTS.HELP]: () => setShowShortcuts(true),
     [COMMON_SHORTCUTS.ESCAPE]: () => setShowShortcuts(false),
   }, isSignedIn && hasMemberships);
@@ -125,7 +131,7 @@ export default function App() {
       const next = readTabFromHash();
       setTab((prev) => (prev === next ? prev : next));
     };
-    return subscribeToLocationChanges(onHashChange, { hashchange: true, popstate: false });
+    return subscribeToLocationChanges(onHashChange, { hashchange: true, popstate: true });
   }, []);
 
   useEffect(() => {
@@ -202,7 +208,7 @@ export default function App() {
   if (!isSignedIn) {
     return (
       <div className="appShell">
-        <div className="card">
+        <div className="card signedOut">
           <h1>Sports Scheduler</h1>
           <p>You're not signed in yet.</p>
           <div className="stack gap-2">
@@ -249,7 +255,7 @@ export default function App() {
       <Suspense fallback={null}>
         <TopNav key={leagueId}
           tab={effectiveTab}
-          setTab={setTab}
+          setTab={navigateTab}
           me={me}
           leagueId={leagueId}
           setLeagueId={setLeagueId}
@@ -266,7 +272,7 @@ export default function App() {
               me={me}
               leagueId={leagueId}
               setLeagueId={setLeagueId}
-              setTab={setTab}
+              setTab={navigateTab}
             />
           )}
           {effectiveTab === "offers" && (
@@ -312,7 +318,7 @@ export default function App() {
             <DraftPage me={me} leagueId={leagueId} />
           )}
           {effectiveTab === "coach-setup" && (
-            <CoachOnboardingPage me={me} leagueId={leagueId} setTab={setTab} />
+            <CoachOnboardingPage me={me} leagueId={leagueId} setTab={navigateTab} />
           )}
           {effectiveTab === "settings" && (
             <NotificationSettingsPage leagueId={leagueId} />

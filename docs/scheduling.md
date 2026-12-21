@@ -1,6 +1,6 @@
 # Scheduling workflow (rules -> slots -> schedule -> validation -> export)
 
-This guide documents the rule-driven season scheduling flow and how to produce exports for SportsEngine.
+This guide documents the rule-driven season scheduling flow and how to produce exports for SportsEngine and GameChanger.
 
 ## 1) Create availability rules
 
@@ -127,10 +127,12 @@ POST /api/schedule/wizard/apply
 
 Wizard preview/apply responses include rule-health output (hard + soft rule summaries), warnings, and issue details.
 
-## 7) Export CSVs (internal + SportsEngine)
+## 7) Export CSVs (internal + SportsEngine + GameChanger)
 
 Use League Management -> Commissioner Hub -> Season Wizard and export from the schedule output tools.
 
 The SportsEngine export is generated from the same assignments using the template in `docs/sportsenginetemplate.csv`.
+
+Calendar defaults to SportsEngine. Select GameChanger explicitly for the organization bulk importer: `date,time,home,away,location,duration`. The combined `location` includes park and field; `duration` is integer minutes. Select a division and optionally one team (home or away). SportSch emits stored team IDs; an organization admin must compare them to GameChanger’s organization team list and manually match them before import. Teams must already be active/joined to the GC organization. Download the GC template/team list at `web.gc.com`, then upload and correct any importer errors. This is file import, not direct sync.
 
 For scripting, use the shared helper in `api/Scheduling/ScheduleExport.cs`.

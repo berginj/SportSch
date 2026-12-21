@@ -48,14 +48,12 @@ public static class ScheduleExportCsv
 
     private static readonly string[] GameChangerHeader = new[]
     {
-        "Date",
-        "Time",
-        "Home Team",
-        "Away Team",
-        "Location",
-        "Field",
-        "Game Type",
-        "Game Number"
+        "date",
+        "time",
+        "home",
+        "away",
+        "location",
+        "duration"
     };
 
     public static string Build(IEnumerable<ScheduleExportRow> rows)
@@ -117,15 +115,10 @@ public static class ScheduleExportCsv
         var sb = new StringBuilder();
         sb.AppendLine(string.Join(",", GameChangerHeader.Select(Escape)));
 
-        var gameNumber = 1;
         foreach (var row in rows)
         {
             var date = FormatDateForGameChanger(row.Date);
             var time = FormatTimeForGameChanger(row.StartTime);
-
-            // Parse venue into location and field
-            // Venue format is typically "Park Name > Field Name" or "Park Name Field Name"
-            var (location, field) = ParseVenueForGameChanger(row.Venue);
 
             var values = new[]
             {
@@ -133,13 +126,10 @@ public static class ScheduleExportCsv
                 time,
                 row.HomeTeam,
                 row.AwayTeam,
-                location,
-                field,
-                "Regular Season",
-                gameNumber.ToString()
+                row.Venue,
+                row.Duration
             };
             sb.AppendLine(string.Join(",", values.Select(Escape)));
-            gameNumber++;
         }
 
         return sb.ToString().TrimEnd('\r', '\n');
@@ -175,35 +165,6 @@ public static class ScheduleExportCsv
         var hour12 = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour);
 
         return $"{hour12}:{minute:D2} {period}";
-    }
-
-    private static (string location, string field) ParseVenueForGameChanger(string? venue)
-    {
-        if (string.IsNullOrWhiteSpace(venue))
-            return ("", "");
-
-        // Try to split on common delimiters
-        if (venue.Contains(" > "))
-        {
-            var parts = venue.Split(new[] { " > " }, StringSplitOptions.None);
-            return (parts[0].Trim(), parts.Length > 1 ? parts[1].Trim() : "");
-        }
-
-        if (venue.Contains("/"))
-        {
-            var parts = venue.Split('/');
-            return (parts[0].Trim(), parts.Length > 1 ? parts[1].Trim() : "");
-        }
-
-        // If no delimiter, try to extract field number from end
-        var match = System.Text.RegularExpressions.Regex.Match(venue, @"^(.+?)\s+(Field\s*\d+|Diamond\s*\d+|\d+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (match.Success)
-        {
-            return (match.Groups[1].Value.Trim(), match.Groups[2].Value.Trim());
-        }
-
-        // Fallback: use entire venue as location
-        return (venue, "");
     }
 
     private static string Escape(string? value)

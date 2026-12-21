@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PracticeSignupPage from "../../pages/PracticeSignupPage";
 import DraftPage from "../../pages/DraftPage";
 import * as api from "../../lib/api";
@@ -29,6 +29,8 @@ describe("practice signup and draft", () => {
     await screen.findByText("Field One");
     const save = screen.getByRole("button", { name: "Save ranked preferences" });
     expect(save).toBeDisabled();
+    expect(screen.getByText(/Choose 2–3 distinct options/)).toBeInTheDocument();
+    expect(screen.getByText("Field Four").compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
     expect(save).toBeDisabled();
     fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
@@ -64,7 +66,41 @@ describe("practice signup and draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
     await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: ["1"] }) })));
     fireEvent.click(screen.getAllByRole("button", { name: "Pick" })[0]);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Draft One for Team A");
+    expect(api.apiFetch).not.toHaveBeenCalledWith(expect.stringContaining("/draft/picks"), expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Confirm pick" }));
     await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/picks"), expect.objectContaining({ body: JSON.stringify({ playerId: "1", expectedPick: 1 }) })));
+  });
+
+  it("preserves unsaved personal priorities across polling and mutation responses and retries polling failures", async () => {
+    vi.useFakeTimers();
+    let fail = false;
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (opts?.method === "PUT") return Promise.resolve({ ...draft, priorities: ["1", "2"] });
+      if (fail) return Promise.reject(new Error("Connection lost"));
+      return Promise.resolve({ ...draft, priorities: ["2"] });
+    });
+    try {
+      render(<DraftPage leagueId="league" me={me} />);
+      fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText("#1 Two")).toBeInTheDocument();
+      fireEvent.click(screen.getAllByRole("button", { name: "Prioritize" })[0]);
+      expect(screen.getByText("#2 One")).toBeInTheDocument();
+      fail = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByRole("alert")).toHaveTextContent("Connection lost");
+      expect(screen.getByText("#2 One")).toBeInTheDocument();
+      fail = false;
+      fireEvent.click(screen.getByRole("button", { name: "Retry live updates" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("#2 One")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText("#1 One")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows commissioner controls and explicit practice conflicts/assignments", async () => {

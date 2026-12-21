@@ -82,6 +82,7 @@ describe("CoachDashboard", () => {
   it("routes quick actions into the intended offer and calendar workflows", async () => {
     const setTab = vi.fn();
     const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    const pushStateSpy = vi.spyOn(window.history, "pushState");
 
     render(
       <CoachDashboard
@@ -96,7 +97,7 @@ describe("CoachDashboard", () => {
     expect(setTab).toHaveBeenLastCalledWith("offers");
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("division=AAA"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("slotType=offer"));
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#offers"));
+    expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#offers"));
 
     fireEvent.click(screen.getByRole("button", { name: "Browse Available Slots" }));
     expect(setTab).toHaveBeenLastCalledWith("calendar");
@@ -104,7 +105,7 @@ describe("CoachDashboard", () => {
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.not.stringContaining("showEvents=1"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("slotType=offer"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("status=Open"));
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#calendar"));
+    expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#calendar"));
 
     fireEvent.click(screen.getByRole("button", { name: "View Team Schedule" }));
     expect(setTab).toHaveBeenLastCalledWith("calendar");

@@ -68,6 +68,13 @@ export function replaceLocation({ setParams = {}, clearParams = [], hash } = {})
   }, { hash });
 }
 
+export function navigateLocation(hash) {
+  if (typeof window === "undefined" || window.location.hash === hash) return;
+  const url = getCurrentUrl();
+  window.history.pushState({}, "", buildRelativeUrl(url, hash));
+  window.dispatchEvent(new Event("hashchange"));
+}
+
 export function subscribeToLocationChanges(listener, { hashchange = false, popstate = true } = {}) {
   if (typeof window === "undefined") return () => {};
 

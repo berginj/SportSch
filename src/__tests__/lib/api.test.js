@@ -32,6 +32,12 @@ describe('api', () => {
   });
 
   describe('apiFetch', () => {
+    it('does not display raw Azure HTML on signed-out 401 responses', async () => {
+      global.fetch.mockResolvedValue({ ok: false, status: 401, text: async () => '<!DOCTYPE html><html><body><h1>401 Unauthorized</h1></body></html>' });
+      await expect(apiFetch('/api/me')).rejects.toMatchObject({ status: 401, message: 'Please sign in to continue.' });
+      global.fetch.mockResolvedValue({ ok: false, status: 401, text: async () => '401 Unauthorized' });
+      await expect(apiFetch('/api/me')).rejects.toMatchObject({ status: 401, message: 'Please sign in to continue.' });
+    });
     it('discards a response after the selected league changes', async () => {
       let league = 'league-a';
       localStorage.getItem.mockImplementation(() => league);

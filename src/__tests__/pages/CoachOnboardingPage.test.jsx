@@ -111,6 +111,7 @@ describe("CoachOnboardingPage", () => {
   it("routes practice setup through the Practice Portal instead of embedding recurring request actions", async () => {
     const setTab = vi.fn();
     const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    const pushStateSpy = vi.spyOn(window.history, "pushState");
 
     render(
       <CoachOnboardingPage
@@ -145,7 +146,7 @@ describe("CoachOnboardingPage", () => {
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("division=AAA"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("teamId=TEAM-1"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("status=Confirmed"));
-    expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("#calendar"));
+    expect(pushStateSpy.mock.calls.some((call) => String(call[2]).includes("#calendar"))).toBe(true);
   });
 
   it("loads upcoming games across all slot pages", async () => {

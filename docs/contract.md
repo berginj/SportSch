@@ -1768,8 +1768,9 @@ Body: same as preview.
 Scheduler export formats
 - Internal CSV: division, gameDate, startTime, endTime, fieldKey, homeTeamId, awayTeamId, isExternalOffer
 - SportsEngine CSV template (`docs/sportsenginetemplate.csv`): Event Type, Date, Start Time, End Time, Duration (minutes), Home Team, Away Team, Venue, Status (other event-only columns left blank)
+- GameChanger organization CSV: `date,time,home,away,location,duration`; combined location/field, 12-hour time, integer duration and currently stored team IDs. The Calendar API defaults to SportsEngine; GameChanger is opt-in and supports division-wide or single-team exports. It is file import, not direct sync; organization admins match active GC teams using their official organization team list.
 
-SportsEngine export remains authenticated, league-scoped, and LeagueAdmin/global-admin only for MVP.
+Exports remain authenticated, league-scoped, and LeagueAdmin/global-admin only for MVP.
 
 Validation + apply rules
 - `/schedule/wizard/preview` returns warnings/issues plus `ruleHealth` summaries.

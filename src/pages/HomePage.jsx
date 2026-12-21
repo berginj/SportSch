@@ -448,17 +448,16 @@ export default function HomePage({ me, leagueId, setLeagueId, setTab }) {
     );
   }
 
+  if (role === "Coach") {
+    return <CoachDashboard me={me} leagueId={leagueId} setTab={setTab} />;
+  }
+
   if (loading) {
     return <StatusCard title="Loading" message="Loading dashboard..." />;
   }
 
   if (err) {
     return <StatusCard tone="error" title="Unable to load dashboard" message={err} />;
-  }
-
-  // Show new CoachDashboard for coaches (desktop only, mobile keeps existing layout)
-  if (role === "Coach" && !isMobile) {
-    return <CoachDashboard me={me} leagueId={leagueId} setTab={setTab} />;
   }
 
   if (isMobile) return renderMobile();

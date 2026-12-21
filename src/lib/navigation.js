@@ -1,4 +1,4 @@
-import { replaceLocation } from "./locationState";
+import { navigateLocation, replaceLocation } from "./locationState";
 
 const CALENDAR_FILTER_KEYS = [
   "division",
@@ -18,7 +18,8 @@ function navigateWithHash(setTab, tab, setParams = {}, clearParams = []) {
 
   const nextHash = tab ? `#${tab}` : "";
   const previousHash = window.location.hash;
-  replaceLocation({ setParams, clearParams, hash: nextHash });
+  replaceLocation({ setParams, clearParams, hash: previousHash });
+  if (previousHash !== nextHash) navigateLocation(nextHash);
   if (typeof setTab === "function") {
     setTab(tab);
     return;

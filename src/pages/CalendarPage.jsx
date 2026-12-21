@@ -268,7 +268,8 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
   const [toast, setToast] = useState(null);
   const { confirmState, requestConfirm, handleConfirm: confirmYes, handleCancel: confirmNo } = useConfirmDialog();
   const { promptState, promptValue, setPromptValue, requestPrompt, handleConfirm, handleCancel } = usePromptDialog();
-  const [exportFormat, setExportFormat] = useState("internal");
+  const [exportFormat, setExportFormat] = useState("sportsengine");
+  const [exportTeamId, setExportTeamId] = useState("");
   const [exporting, setExporting] = useState(false);
   const [editingSlot, setEditingSlot] = useState(null);
   const [editGameDate, setEditGameDate] = useState("");
@@ -1337,6 +1338,26 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
     () => Object.entries(slotStatusFilter).filter(([, on]) => on).map(([k]) => k),
     [slotStatusFilter]
   );
+  const activeFilters = [
+    division && `Division: ${division}`,
+    teamFilter && `Team: ${teamNameMap.get(teamFilter) || teamFilter}`,
+    slotTypeFilter !== "all" && `Type: ${slotTypeFilter === "offer" ? "Offers" : "Requests"}`,
+    !showSlots && "Slots hidden",
+    !showEvents && "Events hidden",
+    showSlots && activeSlotStatuses.length !== 2 && `Status: ${activeSlotStatuses.join(", ") || "None"}`,
+    showSlots && activeSlotStatuses.length === 2 && (!slotStatusFilter[SLOT_STATUS.OPEN] || !slotStatusFilter[SLOT_STATUS.CONFIRMED]) && `Status: ${activeSlotStatuses.join(", ")}`,
+  ].filter(Boolean);
+
+  function resetCalendarFilters() {
+    setDivision("");
+    setTeamFilter("");
+    setSlotTypeFilter("all");
+    setShowSlots(true);
+    setShowEvents(true);
+    setSlotStatusFilter(createSlotStatusFilter());
+    setDateFrom(defaultsRef.current.from);
+    setDateTo(defaultsRef.current.to);
+  }
 
   async function exportSchedule() {
     if (!division) {
@@ -1354,6 +1375,7 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
       const params = new URLSearchParams();
       params.set("division", division);
       params.set("format", exportFormat);
+      if (exportFormat === "gamechanger" && exportTeamId) params.set("teamId", exportTeamId);
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (dateTo) params.set("dateTo", dateTo);
 
@@ -1713,31 +1735,10 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
           </div>
         ) : null}
 
-        {quickViews.length > 0 ? (
-          <div className="calendarCommandBar" aria-label="Schedule shortcuts">
-            <div>
-              <div className="calendarCommandBar__title">Start with a view</div>
-              <div className="subtle">Jump to the work that matters most right now.</div>
-            </div>
-            <div className="calendarCommandBar__actions">
-              {quickViews.map((view) => (
-                <button
-                  key={view.id}
-                  className="btn btn--ghost"
-                  type="button"
-                  onClick={() => applyQuickView(view.state)}
-                  title={view.title}
-                >
-                  {view.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
         <details className="card calendarFilters" open={typeof window !== "undefined" && window.matchMedia?.("(min-width: 980px)").matches}>
         <summary className="cardTitle">
           Calendar filters
+          {activeFilters.length > 0 && <span className="pill">{activeFilters.length} active</span>}
           <span
             className="hint"
             title="Calendar results update automatically. Exports follow league, division, date, slots/events, and status filters. Slot type and team only affect the current page view."
@@ -1818,6 +1819,13 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
                   <option value="gamechanger">GameChanger</option>
                 </select>
               </label>
+              {exportFormat === "gamechanger" && <label title="Optionally export only games involving one team.">
+                GameChanger team
+                <select value={exportTeamId} onChange={e => setExportTeamId(e.target.value)}>
+                  <option value="">All teams in division</option>
+                  {availableTeamOptions.map(team => <option key={team.teamId} value={team.teamId}>{team.label}</option>)}
+                </select>
+              </label>}
               <button
                 className="btn btn--primary"
                 onClick={exportSchedule}
@@ -1851,7 +1859,12 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
           <div className="muted">
             Showing calendar items for <b>{leagueId || "(no league)"}</b>.
           </div>
+          <button className="btn btn--ghost" type="button" onClick={resetCalendarFilters}>Reset filters</button>
         </div>
+        {quickViews.length > 0 && <div className="calendarCommandBar__actions mt-2" aria-label="Schedule shortcuts">
+          <span className="muted">Quick views:</span>
+          {quickViews.map(view => <button key={view.id} className="btn btn--ghost btn--sm" type="button" onClick={() => applyQuickView(view.state)} title={view.title}>{view.label}</button>)}
+        </div>}
         <div className="muted mt-2">
           Calendar updates automatically when filters change. Schedule exports follow league, division, date, slots/events, and status filters. Slot type and team only affect the current page view.
         </div>
@@ -1859,7 +1872,7 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
 
         <div className="card">
           <div className="row row--between items-center mb-2">
-            <div className="cardTitle m-0">Calendar</div>
+            <div className="cardTitle m-0" role="status">{timeline.length} {timeline.length === 1 ? "result" : "results"}</div>
             <button
               className="btn btn--ghost"
               onClick={toggleCalendarView}
@@ -1868,6 +1881,7 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
               {useNewCalendarView ? "Classic View" : "Calendar grid"}
             </button>
           </div>
+          {activeFilters.length > 0 && <div className="row gap-2 mb-2" aria-label="Active filters">{activeFilters.map(filter => <span className="pill" key={filter}>{filter}</span>)}<button className="btn btn--ghost btn--sm" type="button" onClick={resetCalendarFilters}>Reset filters</button></div>}
           {role === "Coach" && !myCoachTeamId ? (
             <div className="callout callout--error">
               Coach actions require a team assignment. Ask a LeagueAdmin to assign your team.

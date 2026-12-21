@@ -99,8 +99,12 @@ export async function apiFetch(path, options = {}) {
 
     // Extract error code and message
     const errorCode = typeof err === "object" && err?.code ? err.code : null;
+    const rawMessage = typeof data === "string" ? data : "";
+    const isHtml = /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b)/i.test(rawMessage) ||
+      (typeof rawMessage === "string" && /^\s*</.test(rawMessage) && /<\/(?:html|body|title|h1)>/i.test(rawMessage));
+    const fallback = res.status === 401 ? "Please sign in to continue." : "Request failed";
     const errorMessage = (typeof err === "string" ? err : err?.message) ||
-      (typeof data === "string" ? data : "Request failed");
+      (rawMessage && !isHtml && res.status !== 401 ? rawMessage : fallback);
 
     // Use user-friendly message if available for this error code
     const friendlyMessage = errorCode && ERROR_MESSAGES[errorCode]

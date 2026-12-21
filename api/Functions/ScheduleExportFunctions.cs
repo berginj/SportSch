@@ -42,11 +42,14 @@ public class ScheduleExportFunctions
                 return ApiResponses.Error(req, HttpStatusCode.BadRequest, "BAD_REQUEST", "division is required");
             ApiGuards.EnsureValidTableKeyPart("division", division);
 
-            var format = (ApiGuards.GetQueryParam(req, "format") ?? "internal").Trim().ToLower();
+            var format = (ApiGuards.GetQueryParam(req, "format") ?? "sportsengine").Trim().ToLower();
             var validFormats = new[] { "internal", "sportsengine", "gamechanger" };
             if (!validFormats.Contains(format))
                 return ApiResponses.Error(req, HttpStatusCode.BadRequest, "INVALID_FORMAT",
                     $"Format must be one of: {string.Join(", ", validFormats)}");
+            var teamId = (ApiGuards.GetQueryParam(req, "teamId") ?? "").Trim();
+            if (teamId.Length > 0 && format != "gamechanger")
+                return ApiResponses.Error(req, HttpStatusCode.BadRequest, "BAD_REQUEST", "teamId is supported only for GameChanger exports.");
 
             var dateFrom = (ApiGuards.GetQueryParam(req, "dateFrom") ?? "").Trim();
             var dateTo = (ApiGuards.GetQueryParam(req, "dateTo") ?? "").Trim();
@@ -61,7 +64,7 @@ public class ScheduleExportFunctions
                 statusFilter.Add(Constants.Status.SlotConfirmed);
 
             var fieldNames = await LoadFieldDisplayNamesAsync(leagueId);
-            var rows = await LoadExportRowsAsync(leagueId, division, statusFilter, dateFrom, dateTo, fieldNames);
+            var rows = await LoadExportRowsAsync(leagueId, division, statusFilter, dateFrom, dateTo, fieldNames, teamId);
 
             var correlation = CorrelationContext.FromRequest(req, leagueId);
             _auditLogger.LogDataExport(me.UserId, leagueId, format, rows.Count, correlation.CorrelationId);
@@ -97,7 +100,8 @@ public class ScheduleExportFunctions
         List<string> statusFilter,
         string dateFrom,
         string dateTo,
-        Dictionary<string, string> fieldNames)
+        Dictionary<string, string> fieldNames,
+        string teamId)
     {
         var table = await TableClients.GetTableAsync(_svc, Constants.Tables.Slots);
         var pk = Constants.Pk.Slots(leagueId, division);
@@ -123,6 +127,10 @@ public class ScheduleExportFunctions
             var homeTeam = (e.GetString("HomeTeamId") ?? e.GetString("OfferingTeamId") ?? "").Trim();
             // Away team can live on AwayTeamId or ConfirmedTeamId depending on workflow.
             var awayTeam = (e.GetString("AwayTeamId") ?? e.GetString("ConfirmedTeamId") ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(teamId) &&
+                !string.Equals(homeTeam, teamId, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(awayTeam, teamId, StringComparison.OrdinalIgnoreCase))
+                continue;
             var gameDate = (e.GetString("GameDate") ?? "").Trim();
             var startTime = (e.GetString("StartTime") ?? "").Trim();
             var endTime = (e.GetString("EndTime") ?? "").Trim();

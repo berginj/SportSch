@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
+import { ConfirmDialog } from "../components/Dialogs";
+import { useConfirmDialog } from "../lib/useDialogs";
 
 const query = (season, division) => `?season=${encodeURIComponent(season)}&division=${encodeURIComponent(division)}`;
 
@@ -13,6 +15,9 @@ export default function DraftPage({ leagueId, me }) {
   const [order, setOrder] = useState([]);
   const [rounds, setRounds] = useState(1);
   const [priorities, setPriorities] = useState([]);
+  const prioritiesDirty = useRef(false);
+  const [connectionError, setConnectionError] = useState("");
+  const { confirmState, requestConfirm, handleConfirm, handleCancel } = useConfirmDialog();
   const [file, setFile] = useState(null);
   const [importErrors, setImportErrors] = useState([]);
   const [error, setError] = useState("");
@@ -23,11 +28,13 @@ export default function DraftPage({ leagueId, me }) {
   const load = useCallback(async (silent = false) => {
     if (!leagueId || !season || !division) return;
     if (!silent) setError("");
+    setConnectionError("");
     try {
       const next = await api(`/api/draft${query(season, division)}`);
       setData(next);
-      if (!silent) { setOrder(next.teams.map(t => t.teamId)); setRounds(next.rounds); setPriorities(next.priorities || []); }
-    } catch (e) { if (!silent) setError(e.message); }
+      if (!silent) { setOrder(next.teams.map(t => t.teamId)); setRounds(next.rounds); }
+      if (!prioritiesDirty.current) setPriorities(next.priorities || []);
+    } catch (e) { if (silent) setConnectionError(e.message || "Live updates are unavailable."); else setError(e.message); }
   }, [api, leagueId, season, division]);
 
   useEffect(() => {
@@ -35,6 +42,7 @@ export default function DraftPage({ leagueId, me }) {
     api("/api/divisions").then(result => setDivisions(Array.isArray(result) ? result : [])).catch(e => setError(e.message));
   }, [api, leagueId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { prioritiesDirty.current = false; setPriorities([]); }, [leagueId, season, division]);
   useEffect(() => {
     if (!season || !division || data?.status !== "active") return;
     const timer = window.setInterval(() => load(true), 5000);
@@ -51,7 +59,10 @@ export default function DraftPage({ leagueId, me }) {
         setMessage(`${result.imported} players imported.`);
         await load();
       } else {
-        setData(result); setOrder(result.teams.map(t => t.teamId)); setRounds(result.rounds); setPriorities(result.priorities || []); setMessage(success);
+        setData(result); setOrder(result.teams.map(t => t.teamId)); setRounds(result.rounds);
+        if (suffix === "/priorities") { prioritiesDirty.current = false; setPriorities(result.priorities || []); }
+        else if (!prioritiesDirty.current) setPriorities(result.priorities || []);
+        setMessage(success);
       }
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -63,7 +74,18 @@ export default function DraftPage({ leagueId, me }) {
   }
   function rank(playerId) {
     const next = priorities.includes(playerId) ? priorities.filter(id => id !== playerId) : [...priorities, playerId];
+    prioritiesDirty.current = true;
     setPriorities(next);
+  }
+  function movePriority(index, direction) {
+    const next = [...priorities];
+    [next[index], next[index + direction]] = [next[index + direction], next[index]];
+    prioritiesDirty.current = true;
+    setPriorities(next);
+  }
+  async function pick(player) {
+    if (!current || !await requestConfirm({ title: "Confirm player pick", message: `Draft ${player.name} for ${teamName(current.teamId)}? This cannot be undone.`, confirmLabel: "Confirm pick" })) return;
+    await action("/picks", "POST", { playerId: player.playerId, expectedPick: current.overall }, "Player selected.");
   }
   const picked = new Set(data?.picks?.map(p => p.playerId) || []);
   const players = [...(data?.players || [])].sort((a, b) => {
@@ -83,8 +105,10 @@ export default function DraftPage({ leagueId, me }) {
     } catch (e) { setError(e.message); }
   }
   return <div className="container stack gap-4">
+    <ConfirmDialog open={!!confirmState} title={confirmState?.title} message={confirmState?.message} confirmLabel={confirmState?.confirmLabel} cancelLabel={confirmState?.cancelLabel} onConfirm={handleConfirm} onCancel={handleCancel} />
     <div className="card"><div className="card__header"><h1 className="h2">Player draft</h1><p className="subtle">League, season and division scoped. The commissioner sets the starting order; rounds alternate in snake order.</p></div><div className="card__body stack gap-3">
-      {error && <div className="callout callout--error" role="alert">{error}</div>}{message && <div className="callout" role="status">{message}</div>}
+      {error && <div className="callout callout--error" role="alert">{error} {season && division && <button className="btn btn--sm" onClick={() => load()}>Retry</button>}</div>}{message && <div className="callout" role="status">{message}</div>}
+      {connectionError && <div className="callout callout--error" role="alert">Live updates unavailable: {connectionError} <button className="btn btn--sm" onClick={() => load(true)}>Retry live updates</button></div>}
       <div className="row gap-3"><label className="flex-1">Season<input className="input" value={season} placeholder="e.g. Spring 2027" onChange={e => { setSeason(e.target.value); setData(null); }} /></label><label className="flex-1">Division<select className="input" value={division} onChange={e => { setDivision(e.target.value); setData(null); }}><option value="">Select division</option>{divisions.map(d => <option key={d.code} value={d.code}>{d.name || d.code}</option>)}{division && !divisions.some(d => d.code === division) && <option value={division}>{division}</option>}</select></label></div>
       {!season || !division ? <div className="callout">Select a season and division to open the board.</div> : !data && <div className="muted">Loading draft...</div>}
     </div></div>
@@ -111,10 +135,10 @@ export default function DraftPage({ leagueId, me }) {
     <div className="card"><div className="card__header"><h2 className="h3">Players</h2></div><div className="card__body stack gap-2">
       {!players.length && <p className="muted">No roster imported yet.</p>}
       {!admin && players.length > 0 && <button className="btn" disabled={busy} onClick={() => action("/priorities", "PUT", { playerIds: priorities }, "Personal priorities saved.")}>Save personal priorities</button>}
-      {!admin && priorities.length > 0 && <div className="stack gap-2">{priorities.map((id, i) => <div key={id} className="row gap-2"><b>#{i + 1} {data.players.find(p => p.playerId === id)?.name || id}</b><button className="btn btn--sm" disabled={i === 0} onClick={() => { const next = [...priorities]; [next[i], next[i - 1]] = [next[i - 1], next[i]]; setPriorities(next); }}>Up</button><button className="btn btn--sm" disabled={i === priorities.length - 1} onClick={() => { const next = [...priorities]; [next[i], next[i + 1]] = [next[i + 1], next[i]]; setPriorities(next); }}>Down</button></div>)}</div>}
+      {!admin && priorities.length > 0 && <div className="stack gap-2">{priorities.map((id, i) => <div key={id} className="row gap-2"><b>#{i + 1} {data.players.find(p => p.playerId === id)?.name || id}</b><button className="btn btn--sm" disabled={i === 0} onClick={() => movePriority(i, -1)}>Up</button><button className="btn btn--sm" disabled={i === priorities.length - 1} onClick={() => movePriority(i, 1)}>Down</button></div>)}</div>}
       {players.map(p => <div key={p.playerId} className="row gap-2 items-center"><div className="flex-1"><b>{p.name}</b> <span className="subtle">#{p.playerId}{p.rank ? ` · Rank ${p.rank}` : ""}</span></div>
         {picked.has(p.playerId) ? <span className="pill">Picked</span> : <>{!admin && <button className="btn btn--sm" onClick={() => rank(p.playerId)}>{priorities.includes(p.playerId) ? `Priority ${priorities.indexOf(p.playerId) + 1}` : "Prioritize"}</button>}
-          <button className="btn btn--sm btn--primary" disabled={busy || !current || current.teamId !== data.coachTeamId || data.status !== "active"} onClick={() => action("/picks", "POST", { playerId: p.playerId, expectedPick: current.overall }, "Player selected.")}>Pick</button></>}
+          <button className="btn btn--sm btn--primary" disabled={busy || !current || current.teamId !== data.coachTeamId || data.status !== "active"} onClick={() => pick(p)}>Pick</button></>}
       </div>)}
     </div></div>
     <div className="card"><div className="card__header"><h2 className="h3">Picks and team rosters</h2></div><div className="card__body stack gap-2">

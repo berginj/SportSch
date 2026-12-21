@@ -39,6 +39,7 @@ This document outlines requirements for exporting schedules in multiple formats 
 - `dateFrom` (optional) - Start date filter (YYYY-MM-DD)
 - `dateTo` (optional) - End date filter (YYYY-MM-DD)
 - `status` (optional) - Comma-separated status filter (defaults to "Confirmed")
+- `teamId` (optional, GameChanger only) - limit to games involving this team; division remains required.
 
 **Current Format:**
 ```csv
@@ -89,28 +90,28 @@ Game,,,,18:00,19:00,60,,TeamA,TeamB,,Park Field 1,Scheduled
 
 #### GameChanger CSV Format Specification
 
-GameChanger requires a specific format for schedule imports. Based on typical GameChanger import templates:
+GameChanger's organization bulk importer uses the [official Sports Connect import guide](https://help.gc.com/hc/en-us/articles/8780588516365-Exporting-Schedule-from-Sports-Connect-Importing-into-a-GameChanger-Organization) and [bulk importer](https://gc.com/post/organizations-bulk-schedule-importer). It is an authenticated organization-admin file import, not a direct sync.
 
 **Required Columns:**
 ```csv
-Date,Time,Home Team,Away Team,Location,Field,Game Type,Game Number
-04/06/2026,6:00 PM,TeamA,TeamB,Park Name,Field 1,Regular Season,1
+date,time,home,away,location,duration
+04/06/2026,6:00 PM,TeamA,TeamB,Park Name > Field 1,90
 ```
 
 **Format Requirements:**
 - Date: MM/DD/YYYY format (not ISO)
 - Time: 12-hour format with AM/PM (not 24-hour)
-- Location: Park/facility name
-- Field: Field identifier (separate from location)
-- Game Type: "Regular Season", "Playoff", "Championship"
-- Game Number: Sequential game number
+- Location: combined park/facility and field in a single quoted column
+- Duration: integer minutes (no decimals), derived from start and end
+- Teams: SportSch IDs are emitted as currently stored; use the GC organization team list to match names/IDs before import. Teams must be active/joined to the organization.
+- Calendar can export an entire selected division or optionally select one team for GameChanger (games where it is home or away). Other formats are unchanged.
+- Next steps for automatic team mapping: persist an organization-specific mapping from SportSch team ID to GC team name/ID; do not assume a public sync API.
 
 **Differences from Current Format:**
 - Date format: MM/DD/YYYY vs YYYY-MM-DD
 - Time format: 12-hour with AM/PM vs 24-hour
-- Separate location and field columns
-- Game type classification
-- Game numbering required
+- Combined location and field column
+- Duration in integer minutes, not game type or sequential number
 
 ### API Enhancement Requirements
 
@@ -124,8 +125,8 @@ GET /api/schedule/export?division=U12&format=internal
 ```
 
 **Format Options:**
-- `internal` (default) - Current simple format
-- `sportsengine` - SportsEngine compatible
+- `sportsengine` (default) - SportsEngine compatible
+- `internal` - Current simple format
 - `gamechanger` - GameChanger compatible (NEW)
 
 #### 2. New ScheduleExport Methods
@@ -140,9 +141,8 @@ public static string BuildGameChangerCsv(
     // Format conversions:
     // - Date: "2026-04-06" → "04/06/2026"
     // - Time: "18:00" → "6:00 PM"
-    // - Field: "park/field1" → Location="Park Name", Field="Field 1"
-    // - Game Type: Derive from slot properties or default to "Regular Season"
-    // - Game Number: Sequential numbering
+    // - Location: "park/field1" → "Park Name > Field 1"
+    // - Duration: integer minutes between start and end
 }
 ```
 
@@ -168,7 +168,7 @@ public async Task<HttpResponseData> Export(
 {
     // ... existing validation ...
 
-    var format = (ApiGuards.GetQueryParam(req, "format") ?? "internal").Trim().ToLower();
+    var format = (ApiGuards.GetQueryParam(req, "format") ?? "sportsengine").Trim().ToLower();
     var validFormats = new[] { "internal", "sportsengine", "gamechanger" };
 
     if (!validFormats.Contains(format))
@@ -356,7 +356,7 @@ async function exportSchedule(format) {
 ## Acceptance Criteria
 
 ### Functional Requirements
-- [x] GameChanger CSV format implemented and tested (7 tests passing)
+- [x] GameChanger CSV format implemented and tested
 - [x] API endpoint accepts format parameter (internal, sportsengine, gamechanger)
 - [x] Date conversion works correctly (ISO → MM/DD/YYYY)
 - [x] Time conversion works correctly (24h → 12h AM/PM)
@@ -392,9 +392,9 @@ Game,,,,17:30,18:30,60,,Eagles,Hawks,,Maple Field 2,Scheduled
 
 ### GameChanger Format (NEW)
 ```csv
-Date,Time,Home Team,Away Team,Location,Field,Game Type,Game Number
-04/06/2026,6:00 PM,Wildcats,Tigers,Oak Park,Field 1,Regular Season,1
-04/07/2026,5:30 PM,Eagles,Hawks,Maple Park,Field 2,Regular Season,2
+date,time,home,away,location,duration
+04/06/2026,6:00 PM,Wildcats,Tigers,Oak Park > Field 1,90
+04/07/2026,5:30 PM,Eagles,Hawks,Maple Park > Field 2,60
 ```
 
 ## Dependencies
