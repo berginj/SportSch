@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "./api";
 import { ErrorCodes, LEAGUE_STORAGE_KEY } from "./constants";
+import { readLocationSearchParams } from "./locationState";
+
+function getLinkedLeagueId() {
+  const params = readLocationSearchParams();
+  return (params.get("leagueId") || "").trim();
+}
 
 export function persistLeagueId(leagueId) {
   try {
@@ -23,7 +29,10 @@ export function isLeagueAccessible(me, leagueId) {
 }
 
 export function getInitialLeagueId(me, options = {}) {
-  const { includeStored = true } = options;
+  const { includeStored = true, linkedLeagueId = "" } = options;
+
+  const linked = String(linkedLeagueId || "").trim();
+  if (linked && isLeagueAccessible(me, linked)) return linked;
 
   // 1) Persisted value, but only if still accessible for this session.
   try {
@@ -54,9 +63,19 @@ export function useSession() {
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [leagueId, updateLeagueId] = useState(() => {
+    try {
+      return (localStorage.getItem(LEAGUE_STORAGE_KEY) || "").trim();
+    } catch {
+      return "";
+    }
+  });
+  const leagueRef = useRef(leagueId);
 
   const markSignedOut = useCallback((message) => {
     setMe({ userId: "UNKNOWN", email: "UNKNOWN", memberships: [] });
+    leagueRef.current = "";
+    updateLeagueId("");
     persistLeagueId(""); // Clear invalid leagueId on logout
     if (message) setError(message);
   }, []);
@@ -94,21 +113,9 @@ export function useSession() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [markSignedOut]);
 
   const memberships = useMemo(() => (Array.isArray(me?.memberships) ? me.memberships : []), [me]);
-  const hasMemberships = memberships.length > 0;
-  const isGlobalAdmin = !!me?.isGlobalAdmin;
-
-  const [leagueId, updateLeagueId] = useState(() => {
-    try {
-      return (localStorage.getItem(LEAGUE_STORAGE_KEY) || "").trim();
-    } catch {
-      return "";
-    }
-  });
-
-  const leagueRef = useRef(leagueId);
   const setLeagueId = useCallback((value) => {
     const next = typeof value === "function" ? value(leagueRef.current) : value;
     leagueRef.current = String(next || "").trim();
@@ -120,9 +127,10 @@ export function useSession() {
   // Pick an initial leagueId once `me` loads.
   useEffect(() => {
     if (!me) return;
-    const initial = getInitialLeagueId(me);
+    const linkedLeagueId = getLinkedLeagueId();
+    const initial = getInitialLeagueId(me, { linkedLeagueId });
     if (initial) {
-      setLeagueId((prev) => prev || initial);
+      setLeagueId((prev) => (linkedLeagueId && initial === linkedLeagueId ? initial : prev || initial));
     }
   }, [me, setLeagueId]);
 
@@ -130,10 +138,12 @@ export function useSession() {
   useEffect(() => {
     if (!me || !Array.isArray(me.memberships)) return;
 
-    if (leagueId && !isLeagueAccessible(me, leagueId)) {
+    const signedIn = !!me.userId && me.userId !== "UNKNOWN";
+    const accessIntent = signedIn && !me.isGlobalAdmin && me.memberships.length === 0;
+    if (leagueId && !isLeagueAccessible(me, leagueId) && !accessIntent) {
       // User no longer belongs to this league; clear stale storage and pick a new valid one.
       persistLeagueId("");
-      const fallback = getInitialLeagueId(me, { includeStored: false });
+      const fallback = getInitialLeagueId(me, { includeStored: false, linkedLeagueId: getLinkedLeagueId() });
       setLeagueId(fallback || "");
     }
   }, [me, leagueId, setLeagueId]);
@@ -146,8 +156,8 @@ export function useSession() {
   return {
     me: me || {},
     memberships,
-    hasMemberships,
-    isGlobalAdmin,
+    hasMemberships: memberships.length > 0,
+    isGlobalAdmin: !!me?.isGlobalAdmin,
     leagueId,
     setLeagueId,
     loading,

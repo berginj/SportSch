@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { LEAGUE_HEADER_NAME } from "../lib/constants";
+import { getLoginUrl } from "../lib/navigation";
 
 export default function InviteAcceptPage({ invite, me, refreshMe, setLeagueId, onDone }) {
   const signedIn = !!me?.userId && me.userId !== "UNKNOWN";
@@ -13,12 +14,6 @@ export default function InviteAcceptPage({ invite, me, refreshMe, setLeagueId, o
     acceptInvite();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, status]);
-
-  function loginUrl() {
-    if (typeof window === "undefined") return "/.auth/login/aad";
-    const returnTo = `${window.location.pathname}${window.location.search}`;
-    return `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(returnTo)}`;
-  }
 
   async function acceptInvite() {
     setErr("");
@@ -56,10 +51,10 @@ export default function InviteAcceptPage({ invite, me, refreshMe, setLeagueId, o
           <div className="stack">
             <div className="subtle">Sign in to accept your invite.</div>
             <div className="stack gap-2">
-              <a className="btn" href={loginUrl()}>
+              <a className="btn" href={getLoginUrl()}>
                 Sign in with Microsoft
               </a>
-              <a className="btn" href={loginUrl().replace('/aad', '/google')}>
+              <a className="btn" href={getLoginUrl("google")}>
                 Sign in with Google
               </a>
             </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { apiFetch } from '../lib/api';
+import { useLeagueApi } from '../lib/useLeagueApi';
 import StatusCard from '../components/StatusCard';
 import { SLOT_STATUS } from "../lib/constants";
 import { navigateToCalendarTab, navigateToOffersTab } from "../lib/navigation";
@@ -14,6 +14,7 @@ import { getSlotPerspective } from "../lib/slotTeams";
  * - Quick actions
  */
 export default function CoachDashboard({ leagueId, setTab }) {
+  const apiFetch = useLeagueApi(leagueId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dashboard, setDashboard] = useState(null);
@@ -41,7 +42,7 @@ export default function CoachDashboard({ leagueId, setTab }) {
     } finally {
       setLoading(false);
     }
-  }, [leagueId]);
+  }, [apiFetch, leagueId]);
 
   useEffect(() => {
     loadDashboard();

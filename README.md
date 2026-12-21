@@ -36,22 +36,24 @@ It includes:
 - Tests: `src/__tests__/` and `api/GameSwap.Tests/`
 
 ## Source Of Truth Docs
-- [docs/contract.md](C:/Users/bergi/app/SportSch/docs/contract.md): current API/UI/storage contract
-- [docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md](C:/Users/bergi/app/SportSch/docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md): game slot workflow behavior
-- [docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md](C:/Users/bergi/app/SportSch/docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md): practice workflow behavior
-- [docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md](C:/Users/bergi/app/SportSch/docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md): scheduling engine behavior
-- [docs/scheduling.md](C:/Users/bergi/app/SportSch/docs/scheduling.md): scheduling operations and exports
+- [docs/contract.md](docs/contract.md): current API/UI/storage contract
+- [docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md](docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md): game slot workflow behavior
+- [docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md](docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md): practice workflow behavior
+- [docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md](docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md): scheduling engine behavior
+- [docs/scheduling.md](docs/scheduling.md): scheduling operations and exports
 
 ## Roadmap / Research Docs
 These are planning inputs, not current contract:
-- [docs/ui-improvement-plan.md](C:/Users/bergi/app/SportSch/docs/ui-improvement-plan.md)
-- [USER_PERSONAS.md](C:/Users/bergi/app/SportSch/USER_PERSONAS.md)
-- [UX_IMPROVEMENTS_BY_PERSONA.md](C:/Users/bergi/app/SportSch/UX_IMPROVEMENTS_BY_PERSONA.md)
-- [UI_IMPROVEMENTS.md](C:/Users/bergi/app/SportSch/UI_IMPROVEMENTS.md)
+- [docs/ui-improvement-plan.md](docs/ui-improvement-plan.md)
 
 ## Development
-- Frontend build: `npm.cmd run build`
-- Frontend tests: `npm.cmd run test -- --run ...`
+- Use Node.js >= 22.12.0, .NET 8, and Azure Functions Core Tools v4. Run `npm ci`.
+- Start Azure Storage emulator (Azurite), then run `func start --port 7072` from `api/` with `api/local.settings.example.json` copied to `api/local.settings.json`.
+- Run `npm run dev` at the repo root. Vite proxies `/api` to `http://localhost:7072`; set `VITE_API_PROXY_TARGET` in `.env.local` only when the Functions host differs. No CORS configuration is required for this setup. `VITE_API_BASE_URL` remains available for an explicit direct frontend API URL (requires CORS).
+- For local sign-in without EasyAuth, set `VITE_DEV_USER_ID` and `VITE_DEV_USER_EMAIL` in `.env.local`; Vite injects these only into proxied API requests. The Functions host must use `AZURE_FUNCTIONS_ENVIRONMENT=Development` and localhost. Never configure these headers in production.
+- Frontend build: `npm run build`
+- Frontend tests: `npm run test -- --run ...`; frontend lint: `npm run lint`
 - Backend tests: `dotnet test api/GameSwap.Tests/GameSwap.Tests.csproj`
+- Browser tests: `npm run test:e2e` (starts its own isolated Functions host and Azurite).
 
 When behavior changes, update backend, frontend, and the contract docs together.

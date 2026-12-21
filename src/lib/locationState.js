@@ -23,7 +23,8 @@ export function getCurrentUrl() {
   if (typeof window === "undefined") {
     return new URL("/", FALLBACK_ORIGIN);
   }
-  return new URL(window.location.href || "/", resolveOrigin());
+  const href = window.location.href || `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
+  return new URL(href, resolveOrigin());
 }
 
 export function readLocationSearchParams(search) {

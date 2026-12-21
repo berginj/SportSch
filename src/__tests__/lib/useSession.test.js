@@ -71,6 +71,13 @@ describe("useSession helpers", () => {
     expect(isLeagueAccessible({ isGlobalAdmin: true, memberships: [] }, "other-league")).toBe(true);
   });
 
+  it("prefers an accessible linked league over stored and home preferences", () => {
+    localStorage.getItem.mockReturnValue("stored");
+    const me = { homeLeagueId: "home", memberships: [{ leagueId: "stored" }, { leagueId: "home" }, { leagueId: "linked" }] };
+    expect(getInitialLeagueId(me, { linkedLeagueId: "linked" })).toBe("linked");
+    expect(getInitialLeagueId(me, { linkedLeagueId: "inaccessible" })).toBe("stored");
+  });
+
   it("treats structured 401 responses as unauthenticated", () => {
     expect(isUnauthenticatedError({ status: 401, code: ErrorCodes.UNAUTHENTICATED })).toBe(true);
     expect(isUnauthenticatedError({ status: 401, code: null })).toBe(true);
@@ -131,5 +138,26 @@ describe("useSession hook", () => {
     await waitFor(() => expect(result.current.me.userId).toBe("UNKNOWN"));
     expect(result.current.error).toBe("Your session expired.");
     expect(localStorage.removeItem).toHaveBeenCalledWith(LEAGUE_STORAGE_KEY);
+  });
+
+  it("keeps a requested league available for a signed-in user with no memberships", async () => {
+    localStorage.getItem.mockImplementation((key) => (key === LEAGUE_STORAGE_KEY ? "requested" : ""));
+    api.apiFetch.mockResolvedValueOnce({ userId: "user-1", memberships: [] });
+    const { result } = renderHook(() => useSession());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.leagueId).toBe("requested");
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith(LEAGUE_STORAGE_KEY);
+  });
+
+  it("switches to an accessible linked league instead of the stored league", async () => {
+    window.history.replaceState({}, "", "/?leagueId=linked#coach-setup");
+    window.location.search = "?leagueId=linked";
+    localStorage.getItem.mockImplementation((key) => (key === LEAGUE_STORAGE_KEY ? "stored" : ""));
+    api.apiFetch.mockResolvedValueOnce({ userId: "user-1", memberships: [{ leagueId: "stored" }, { leagueId: "linked" }] });
+    const { result } = renderHook(() => useSession());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.leagueId).toBe("linked");
+    window.history.replaceState({}, "", "/");
+    window.location.search = "";
   });
 });

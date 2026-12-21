@@ -10,6 +10,15 @@ export function apiBase() {
   return "";
 }
 
+function isLeagueScoped(path) {
+  const endpoint = path.split("?")[0];
+  if (["/api/global/leagues", "/api/globaladmins", "/api/users"].some((prefix) => endpoint.startsWith(`${prefix}/`))) return false;
+  return ![
+    "/api/me", "/api/leagues", "/api/global/leagues", "/api/globaladmins",
+    "/api/users", "/api/accessrequests/mine", "/api/ping", "/api/storage/health",
+  ].includes(endpoint);
+}
+
 function isNonJsonBody(body) {
   return (
     (typeof FormData !== "undefined" && body instanceof FormData) ||
@@ -30,8 +39,8 @@ function getResponseHeader(res, name) {
 export async function apiFetch(path, options = {}) {
   const { leagueId: requestedLeague, ...fetchOptions } = options;
   const selectedLeague = (localStorage.getItem(LEAGUE_STORAGE_KEY) || "").trim();
-  const sessionRequest = path === "/api/me";
-  if (!sessionRequest && requestedLeague && selectedLeague && requestedLeague !== selectedLeague) {
+  const leagueScoped = isLeagueScoped(path);
+  if (leagueScoped && requestedLeague && selectedLeague && requestedLeague !== selectedLeague) {
     throw new DOMException("The selected league changed. Reload this view.", "AbortError");
   }
   const base = apiBase();
@@ -40,7 +49,7 @@ export async function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {});
 
   // Always attach the selected league id
-  const leagueId = requestedLeague ?? selectedLeague;
+  const leagueId = requestedLeague ?? (leagueScoped ? selectedLeague : "");
   if (leagueId && !headers.has(LEAGUE_HEADER_NAME)) {
     headers.set(LEAGUE_HEADER_NAME, leagueId);
   }
@@ -70,7 +79,7 @@ export async function apiFetch(path, options = {}) {
   }
 
   const text = await res.text();
-  if (!sessionRequest && selectedLeague !== (localStorage.getItem(LEAGUE_STORAGE_KEY) || "").trim()) {
+  if (leagueScoped && selectedLeague !== (localStorage.getItem(LEAGUE_STORAGE_KEY) || "").trim()) {
     throw new DOMException("Discarded a response from the previous league.", "AbortError");
   }
   trackEvent("api_request", { endpoint: path.split("?")[0].split("/").slice(0, 3).join("/"),

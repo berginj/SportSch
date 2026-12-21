@@ -48,7 +48,7 @@ public class LeagueInvitesFunctions
         {
             var me = IdentityUtil.GetMe(req);
             var body = await HttpUtil.ReadJsonAsync<CreateInviteReq>(req);
-            if (body is null) return HttpUtil.Json(req, HttpStatusCode.BadRequest, new { error = "Invalid JSON body" });
+            if (body is null) return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "Invalid JSON body");
 
             var leagueId = ApiGuards.RequireLeagueId(req);
 
@@ -64,8 +64,8 @@ public class LeagueInvitesFunctions
             var email = (body.inviteEmail ?? "").Trim();
             var role = string.IsNullOrWhiteSpace(body.role) ? "LeagueAdmin" : body.role!.Trim();
 
-            if (string.IsNullOrWhiteSpace(leagueId)) return HttpUtil.Json(req, HttpStatusCode.BadRequest, new { error = "leagueId is required" });
-            if (string.IsNullOrWhiteSpace(email)) return HttpUtil.Json(req, HttpStatusCode.BadRequest, new { error = "inviteEmail is required" });
+            if (string.IsNullOrWhiteSpace(leagueId)) return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "leagueId is required");
+            if (string.IsNullOrWhiteSpace(email)) return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "inviteEmail is required");
 
             var teamDivision = (body.team?.division ?? "").Trim();
             var teamId = (body.team?.teamId ?? "").Trim();
@@ -74,7 +74,7 @@ public class LeagueInvitesFunctions
                 if (!string.IsNullOrWhiteSpace(teamDivision) || !string.IsNullOrWhiteSpace(teamId))
                 {
                     if (string.IsNullOrWhiteSpace(teamDivision) || string.IsNullOrWhiteSpace(teamId))
-                        return HttpUtil.Json(req, HttpStatusCode.BadRequest, new { error = "team.division and team.teamId are required together." });
+                        return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "team.division and team.teamId are required together.");
                     ApiGuards.EnsureValidTableKeyPart("division", teamDivision);
                     ApiGuards.EnsureValidTableKeyPart("teamId", teamId);
                 }
@@ -104,18 +104,16 @@ public class LeagueInvitesFunctions
             var table = await TableClients.GetTableAsync(_svc, InvitesTableName);
             await table.AddEntityAsync(entity);
 
-            var res = req.CreateResponse(HttpStatusCode.Created);
-            await res.WriteAsJsonAsync(ToDto(entity, BuildAcceptUrl(req, leagueId, inviteId, entity)));
-            return res;
+            return ApiResponses.Ok(req, ToDto(entity, BuildAcceptUrl(req, leagueId, inviteId, entity)), HttpStatusCode.Created);
         }
-        catch (UnauthorizedAccessException ua)
+        catch (ApiGuards.HttpError ex)
         {
-            return HttpUtil.Text(req, HttpStatusCode.Forbidden, ua.Message);
+            return ApiResponses.FromHttpError(req, ex);
         }
         catch (Exception ex)
         {
             _log.LogError(ex, "CreateInvite_Admin failed");
-            return HttpUtil.Text(req, HttpStatusCode.InternalServerError, "Internal Server Error");
+            return ApiResponses.Error(req, HttpStatusCode.InternalServerError, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
         }
     }
 
@@ -128,13 +126,15 @@ public class LeagueInvitesFunctions
         try
         {
             var me = IdentityUtil.GetMe(req);
+            if (string.IsNullOrWhiteSpace(me.UserId) || me.UserId == "UNKNOWN")
+                return ApiResponses.Error(req, HttpStatusCode.Unauthorized, ErrorCodes.UNAUTHENTICATED, "You must be signed in.");
 
             var body = await HttpUtil.ReadJsonAsync<AcceptInviteReq>(req);
             var leagueId = ApiGuards.RequireLeagueId(req);
             var inviteId = (body?.inviteId ?? "").Trim();
 
             if (string.IsNullOrWhiteSpace(inviteId))
-                return HttpUtil.Json(req, HttpStatusCode.BadRequest, new { error = "inviteId is required" });
+                return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "inviteId is required");
 
             var pk = $"LEAGUEINVITE|{leagueId}";
             var table = await TableClients.GetTableAsync(_svc, InvitesTableName);
@@ -142,20 +142,22 @@ public class LeagueInvitesFunctions
             try { e = (await table.GetEntityAsync<TableEntity>(pk, inviteId)).Value; }
             catch (RequestFailedException ex) when (ex.Status == 404)
             {
-                return HttpUtil.Json(req, HttpStatusCode.NotFound, new { error = "invite not found" });
+                return ApiResponses.Error(req, HttpStatusCode.NotFound, ErrorCodes.NOT_FOUND, "invite not found");
             }
 
             var status = e.GetString("Status") ?? "Sent";
             var expires = e.GetDateTimeOffset("ExpiresUtc") ?? DateTimeOffset.MinValue;
 
-            if (!string.Equals(status, "Sent", StringComparison.OrdinalIgnoreCase))
-                return HttpUtil.Json(req, HttpStatusCode.Conflict, new { error = $"invite not in Sent state (current: {status})" });
+            var alreadyAccepted = string.Equals(status, "Accepted", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(e.GetString("AcceptedUserId"), me.UserId, StringComparison.Ordinal);
+            if (!alreadyAccepted && !string.Equals(status, "Sent", StringComparison.OrdinalIgnoreCase))
+                return ApiResponses.Error(req, HttpStatusCode.Conflict, ErrorCodes.CONFLICT, $"invite not in Sent state (current: {status})");
 
-            if (expires < DateTimeOffset.UtcNow)
+            if (!alreadyAccepted && expires < DateTimeOffset.UtcNow)
             {
                 e["Status"] = "Expired";
                 await table.UpdateEntityAsync(e, e.ETag, TableUpdateMode.Replace);
-                return HttpUtil.Json(req, HttpStatusCode.Gone, new { error = "invite expired" });
+                return ApiResponses.Error(req, HttpStatusCode.Gone, ErrorCodes.CONFLICT, "invite expired");
             }
 
             // Soft validation: if we know caller email, ensure it matches the invite email.
@@ -164,15 +166,17 @@ public class LeagueInvitesFunctions
                 !string.IsNullOrWhiteSpace(me.Email) &&
                 !string.Equals(inviteEmail, me.Email, StringComparison.OrdinalIgnoreCase))
             {
-                return HttpUtil.Text(req, HttpStatusCode.Forbidden, "Invite email does not match caller.");
+                return ApiResponses.Error(req, HttpStatusCode.Forbidden, ErrorCodes.FORBIDDEN, "Invite email does not match caller.");
             }
 
-            e["Status"] = "Accepted";
-            e["AcceptedBy"] = me.Email;
-            e["AcceptedUserId"] = me.UserId;
-            e["AcceptedUtc"] = DateTimeOffset.UtcNow;
-
-            await table.UpdateEntityAsync(e, e.ETag, TableUpdateMode.Replace);
+            if (!alreadyAccepted)
+            {
+                e["Status"] = "Accepted";
+                e["AcceptedBy"] = me.Email;
+                e["AcceptedUserId"] = me.UserId;
+                e["AcceptedUtc"] = DateTimeOffset.UtcNow;
+                await table.UpdateEntityAsync(e, e.ETag, TableUpdateMode.Replace);
+            }
 
             // Bootstrap membership row if we have a caller userId
             if (!string.IsNullOrWhiteSpace(me.UserId) && !me.UserId.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase))
@@ -203,14 +207,16 @@ public class LeagueInvitesFunctions
                 await SaveCanonicalMembershipAsync(memberships, mem);
             }
 
-            var res = req.CreateResponse(HttpStatusCode.OK);
-            await res.WriteAsJsonAsync(ToDto(e, BuildAcceptUrl(req, leagueId, inviteId, e)));
-            return res;
+            return ApiResponses.Ok(req, ToDto(e, BuildAcceptUrl(req, leagueId, inviteId, e)));
+        }
+        catch (ApiGuards.HttpError ex)
+        {
+            return ApiResponses.FromHttpError(req, ex);
         }
         catch (Exception ex)
         {
             _log.LogError(ex, "AcceptInvite failed");
-            return HttpUtil.Text(req, HttpStatusCode.InternalServerError, "Internal Server Error");
+            return ApiResponses.Error(req, HttpStatusCode.InternalServerError, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
         }
     }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiFetch as fetchApi } from "../lib/api";
 import { useLeagueApi } from "../lib/useLeagueApi";
 import { LEAGUE_HEADER_NAME } from "../lib/constants";
 import { readLocationSearchParams, subscribeToLocationChanges, updateLocationSearch } from "../lib/locationState";
@@ -19,7 +20,7 @@ function getAccessStatusBadgeClass(status) {
   return "statusBadge status-open";
 }
 
-export default function AccessPage({ me, leagueId, setLeagueId }) {
+export default function AccessPage({ me, leagueId, setLeagueId, refreshMe }) {
   const apiFetch = useLeagueApi(leagueId);
   const [leagues, setLeagues] = useState([]);
   const [role, setRole] = useState("Coach");
@@ -29,6 +30,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   const signedIn = (me?.userId || "UNKNOWN") !== "UNKNOWN";
   const email = me?.email || "";
@@ -42,7 +44,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
     if (typeof window === "undefined") return;
     const params = readLocationSearchParams();
     const desiredLeague = (params.get("leagueId") || "").trim();
-    const desiredRole = (params.get("role") || "").trim();
+    const desiredRole = (params.get("role") || params.get("requestRole") || "").trim();
     if (desiredLeague) {
       setRequestLeagueId((prev) => (desiredLeague !== prev ? desiredLeague : prev));
       if (desiredLeague === NEW_LEAGUE_VALUE) {
@@ -52,7 +54,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
       }
     }
     if (desiredRole) {
-      const normalized = desiredRole === "Viewer" ? "Viewer" : "Coach";
+      const normalized = ROLE_OPTIONS.some((option) => option.value === desiredRole) ? desiredRole : "Coach";
       setRole((prev) => (normalized !== prev ? normalized : prev));
     }
   }, [setLeagueId]);
@@ -65,19 +67,37 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
     return { desiredLeague, requestedRole };
   }, []);
 
+  async function refreshAccess() {
+    setErr("");
+    setRefreshing(true);
+    try {
+      if (refreshMe) {
+        const next = await refreshMe();
+        if (Array.isArray(next?.memberships) && next.memberships.some((membership) => membership?.leagueId === requestLeagueId)) {
+          setLeagueId(requestLeagueId);
+        }
+      }
+      await refresh();
+    } catch (e) {
+      setErr(e?.message || "Failed to refresh access.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const refresh = useCallback(async () => {
     setErr("");
     try {
       const [ls, my] = await Promise.all([
-        apiFetch("/api/leagues"),
-        signedIn ? apiFetch("/api/accessrequests/mine") : Promise.resolve([]),
+        fetchApi("/api/leagues"),
+        signedIn ? fetchApi("/api/accessrequests/mine") : Promise.resolve([]),
       ]);
       setLeagues(Array.isArray(ls) ? ls : []);
       setMine(Array.isArray(my) ? my : []);
     } catch (e) {
       setErr(e?.message || "Failed to load.");
     }
-  }, [apiFetch, signedIn]);
+  }, [signedIn]);
 
   const submitRequest = useCallback(async (roleOverride, source = "manual") => {
     setErr("");
@@ -99,6 +119,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
     try {
       await apiFetch("/api/accessrequests", {
         method: "POST",
+        leagueId: id,
         headers: { "Content-Type": "application/json", [LEAGUE_HEADER_NAME]: id },
         body: JSON.stringify({ requestedRole, notes }),
       });
@@ -154,7 +175,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
       }
     }
     if (accessIntent.requestedRole) {
-      const normalized = accessIntent.requestedRole === "Viewer" ? "Viewer" : "Coach";
+      const normalized = ROLE_OPTIONS.some((option) => option.value === accessIntent.requestedRole) ? accessIntent.requestedRole : "Coach";
       setRole(normalized);
     }
   }, [accessIntent, setLeagueId]);
@@ -250,6 +271,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
                   }
                 }}
               >
+                <option value="" disabled>Choose a league</option>
                 <option value={NEW_LEAGUE_VALUE}>{NEW_LEAGUE_LABEL}</option>
                 {leagues.map((l) => (
                   <option key={l.leagueId} value={l.leagueId}>
@@ -300,6 +322,9 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
         <div className="card__header">
           <h2>My requests</h2>
           <div className="subtle">Your request history for the current account.</div>
+          <button className="btn btn--ghost" type="button" onClick={refreshAccess} disabled={refreshing}>
+            {refreshing ? "Checking access..." : "Check access status"}
+          </button>
         </div>
         {mine.length === 0 ? (
           <div className="muted">No access requests yet.</div>
@@ -338,7 +363,7 @@ export default function AccessPage({ me, leagueId, setLeagueId }) {
         <ul>
           <li>An admin reviews your request and either approves or denies it.</li>
           <li>
-            If approved, refresh the app. Your league should appear in the league dropdown.
+            If approved, use Check access status to enter the app without reloading.
           </li>
           <li>
             If denied, submit another request with more context.

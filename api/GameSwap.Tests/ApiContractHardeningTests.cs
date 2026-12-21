@@ -388,6 +388,69 @@ public class ApiContractHardeningTests
         Assert.Equal(400, error.Status);
     }
 
+    [Fact]
+    public async Task AcceptInvite_RequiresSignedInUserAndReturnsStandardEnvelope()
+    {
+        var tableService = new Mock<TableServiceClient>(MockBehavior.Strict);
+        var function = new LeagueInvitesFunctions(CreateLoggerFactory(), tableService.Object);
+        var response = await function.Accept(CreateRequest("http://localhost:7071/api/invites/accept"));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        using var json = await ReadJsonAsync(response);
+        Assert.Equal(ErrorCodes.UNAUTHENTICATED, json.RootElement.GetProperty("error").GetProperty("code").GetString());
+        tableService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AcceptInvite_RequiresLeagueHeaderBeforeReadingStorage()
+    {
+        var tableService = new Mock<TableServiceClient>(MockBehavior.Strict);
+        var function = new LeagueInvitesFunctions(CreateLoggerFactory(), tableService.Object);
+        var request = CreateAuthenticatedRequest("http://localhost:7071/api/invites/accept", "coach");
+        var response = await function.Accept(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var json = await ReadJsonAsync(response);
+        Assert.Equal(ErrorCodes.BAD_REQUEST, json.RootElement.GetProperty("error").GetProperty("code").GetString());
+        tableService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AcceptInvite_SameUserCanRetryAndReceivesStandardEnvelope()
+    {
+        var service = new Mock<TableServiceClient>();
+        var invites = new Mock<TableClient>();
+        var memberships = new Mock<TableClient>();
+        service.Setup(x => x.GetTableClient("GameSwapLeagueInvites")).Returns(invites.Object);
+        service.Setup(x => x.GetTableClient(Constants.Tables.Memberships)).Returns(memberships.Object);
+        var invite = new TableEntity("LEAGUEINVITE|league", "invite")
+        {
+            ["LeagueId"] = "league", ["InviteEmail"] = "coach@example.com", ["Role"] = Constants.Roles.Coach,
+            ["Status"] = "Accepted", ["AcceptedUserId"] = "coach", ["ExpiresUtc"] = DateTimeOffset.UtcNow.AddDays(-1),
+        };
+        var inviteResponse = new Mock<Response<TableEntity>>();
+        inviteResponse.SetupGet(x => x.Value).Returns(invite);
+        invites.Setup(x => x.GetEntityAsync<TableEntity>("LEAGUEINVITE|league", "invite", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(inviteResponse.Object);
+        var membership = new TableEntity("coach", "league") { ["Role"] = Constants.Roles.Coach };
+        var membershipResponse = new Mock<Response<TableEntity>>();
+        membershipResponse.SetupGet(x => x.Value).Returns(membership);
+        memberships.Setup(x => x.GetEntityAsync<TableEntity>("coach", "league", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(membershipResponse.Object);
+        memberships.Setup(x => x.UpdateEntityAsync(It.IsAny<TableEntity>(), It.IsAny<ETag>(), TableUpdateMode.Replace, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<Response>());
+        var request = CreateLeagueScopedRequest("http://localhost:7071/api/invites/accept", "coach", "league");
+        using var writer = new StreamWriter(request.Body, leaveOpen: true);
+        writer.Write("{\"inviteId\":\"invite\"}");
+        writer.Flush();
+        request.Body.Position = 0;
+        var function = new LeagueInvitesFunctions(CreateLoggerFactory(), service.Object);
+        var response = await function.Accept(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = await ReadJsonAsync(response);
+        Assert.Equal("Accepted", json.RootElement.GetProperty("data").GetProperty("status").GetString());
+        invites.Verify(x => x.UpdateEntityAsync(It.IsAny<TableEntity>(), It.IsAny<ETag>(), It.IsAny<TableUpdateMode>(), It.IsAny<CancellationToken>()), Times.Never);
+        memberships.Verify(x => x.UpdateEntityAsync(It.IsAny<TableEntity>(), It.IsAny<ETag>(), TableUpdateMode.Replace, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static HttpRequestData CreateAuthenticatedRequest(string url, string userId)
     {
         var context = new Mock<FunctionContext>();

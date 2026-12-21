@@ -484,10 +484,8 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
     else params.delete("dateFrom");
     if (dateTo) params.set("dateTo", dateTo);
     else params.delete("dateTo");
-    if (showSlots) params.set("showSlots", "1");
-    else params.delete("showSlots");
-    if (showEvents) params.set("showEvents", "1");
-    else params.delete("showEvents");
+    params.set("showSlots", showSlots ? "1" : "0");
+    params.set("showEvents", showEvents ? "1" : "0");
     if (slotTypeFilter && slotTypeFilter !== "all") params.set("slotType", slotTypeFilter);
     else params.delete("slotType");
     if (teamFilter) params.set("teamId", teamFilter);
@@ -501,7 +499,8 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
     if (activeStatuses.length) params.set("status", activeStatuses.join(","));
     else params.delete("status");
 
-    const next = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
+    const search = params.toString();
+    const next = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`;
     window.history.replaceState({}, "", next);
   }, [division, dateFrom, dateTo, showSlots, showEvents, slotStatusFilter, slotTypeFilter, teamFilter]);
 

@@ -28,6 +28,13 @@ function navigateWithHash(setTab, tab, setParams = {}, clearParams = []) {
   }
 }
 
+export function getLoginUrl(provider = "aad") {
+  const login = `/.auth/login/${provider === "google" ? "google" : "aad"}`;
+  if (typeof window === "undefined") return login;
+  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return returnTo && returnTo !== "/" ? `${login}?post_login_redirect_uri=${encodeURIComponent(returnTo)}` : login;
+}
+
 export function navigateToManageTab(setTab, manageTab = "") {
   navigateWithHash(setTab, "manage", { manageTab }, ["adminSection"]);
 }
@@ -65,8 +72,8 @@ export function navigateToCalendarTab(
       division,
       dateFrom,
       dateTo,
-      showSlots: showSlots ? "1" : "",
-      showEvents: showEvents ? "1" : "",
+      showSlots: showSlots ? "1" : "0",
+      showEvents: showEvents ? "1" : "0",
       status: Array.isArray(statuses) && statuses.length ? statuses.join(",") : "",
       slotType,
       teamId,

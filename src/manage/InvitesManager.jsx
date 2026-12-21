@@ -5,6 +5,12 @@ import { PromptDialog } from "../components/Dialogs";
 import { usePromptDialog } from "../lib/useDialogs";
 import Toast from "../components/Toast";
 
+function getAppInviteUrl(acceptUrl) {
+  if (!acceptUrl || typeof window === "undefined") return acceptUrl || "";
+  const url = new URL(acceptUrl, window.location.origin);
+  return `${window.location.origin}${url.pathname}${url.search}${url.hash}`;
+}
+
 function normalizeRole(role) {
   return (role || "").trim();
 }
@@ -119,7 +125,7 @@ export default function InvitesManager({ leagueId, me }) {
         body: JSON.stringify(payload),
       });
       setOk(`Invite created for ${res?.inviteEmail || inviteEmail.trim()}.`);
-      if (res?.acceptUrl) setInviteUrl(res.acceptUrl);
+      if (res?.acceptUrl) setInviteUrl(getAppInviteUrl(res.acceptUrl));
     } catch (e) {
       setErr(e?.message || "Invite failed.");
     } finally {

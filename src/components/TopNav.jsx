@@ -20,6 +20,7 @@ export default function TopNav({ tab, setTab, me, leagueId, setLeagueId, theme =
   const activeRole = (activeMembership?.role || "").trim();
   const canManage = isGlobalAdmin || activeRole === "LeagueAdmin";
   const isUmpire = activeRole === "Umpire";
+  const isCoach = activeRole === "Coach";
 
   function pickLeague(id) {
     setLeagueId(id);
@@ -151,6 +152,28 @@ export default function TopNav({ tab, setTab, me, leagueId, setLeagueId, theme =
           >
             Offers
           </button>
+          {isCoach && (
+            <button
+              className={tab === "practice" ? "tab tab--active" : "tab"}
+              onClick={() => setTab("practice")}
+              disabled={!hasLeagues}
+              title="Request and manage practice space"
+              aria-current={tab === "practice" ? "page" : undefined}
+            >
+              Practice
+            </button>
+          )}
+          {isCoach && (
+            <button
+              className={tab === "coach-setup" ? "tab tab--active" : "tab"}
+              onClick={() => setTab("coach-setup")}
+              disabled={!hasLeagues}
+              title="Set up your team and coach contact information"
+              aria-current={tab === "coach-setup" ? "page" : undefined}
+            >
+              Team setup
+            </button>
+          )}
           {isUmpire && (
           <button
             className={tab === "umpire" ? "tab tab--active" : "tab"}

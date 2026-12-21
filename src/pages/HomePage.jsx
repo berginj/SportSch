@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
-import { readLocationSearchParams, subscribeToLocationChanges, updateLocationSearch } from "../lib/locationState";
+import { readLocationSearchParams, subscribeToLocationChanges } from "../lib/locationState";
 import { readPagedItems, fetchAllPagedItems } from "../lib/pagedResults";
 import StatusCard from "../components/StatusCard";
 import CoachDashboard from "./CoachDashboard";
@@ -148,31 +148,7 @@ export default function HomePage({ me, leagueId, setLeagueId, setTab }) {
     return subscribeToLocationChanges(onPopState, { popstate: true, hashchange: false });
   }, [applyFiltersFromUrl]);
 
-  useEffect(() => {
-    if (!initializedRef.current || typeof window === "undefined") return;
-    updateLocationSearch((params) => {
-      if (division) params.set("division", division);
-      else params.delete("division");
-      if (dateFrom) params.set("dateFrom", dateFrom);
-      else params.delete("dateFrom");
-      if (dateTo) params.set("dateTo", dateTo);
-      else params.delete("dateTo");
-      if (showSlots) params.set("showSlots", "1");
-      else params.delete("showSlots");
-      if (showEvents) params.set("showEvents", "1");
-      else params.delete("showEvents");
-
-      const activeStatuses = [
-        SLOT_STATUS.OPEN,
-        SLOT_STATUS.CONFIRMED,
-        SLOT_STATUS.CANCELLED,
-      ].filter((s) => slotStatusFilter[s]);
-      if (activeStatuses.length) params.set("status", activeStatuses.join(","));
-      else params.delete("status");
-    });
-  }, [division, dateFrom, dateTo, showSlots, showEvents, slotStatusFilter]);
-
-  async function load() {
+  const load = useCallback(async () => {
     if (!leagueId) return;
     setErr("");
     setLoading(true);
@@ -224,12 +200,11 @@ export default function HomePage({ me, leagueId, setLeagueId, setTab }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [apiFetch, dateFrom, dateTo, division, isAdmin, leagueId, showEvents, showSlots, slotStatusFilter]);
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leagueId]);
+    if (initializedRef.current) void load();
+  }, [load]);
 
   const openSlots = useMemo(
     () => slots.filter((s) => s.status === SLOT_STATUS.OPEN && !s.isAvailability && !isPracticeSlot(s) && (!s.awayTeamId || s.isExternalOffer)),

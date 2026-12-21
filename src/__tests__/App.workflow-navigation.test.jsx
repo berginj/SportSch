@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
 import { useSession } from "../lib/useSession";
 import * as api from "../lib/api";
+import { getLoginUrl } from "../lib/navigation";
 
 vi.mock("../lib/useSession", () => ({
   useSession: vi.fn(),
@@ -262,5 +263,24 @@ describe("App workflow navigation", () => {
     expectReplaceStateCallContaining(replaceStateSpy, "status=Confirmed");
     expectReplaceStateCallContaining(replaceStateSpy, "teamId=TEAM-1");
     expectReplaceStateCallContaining(replaceStateSpy, "#calendar");
+  });
+
+  it("preserves the full deep link in both sign-in options", () => {
+    window.history.replaceState({}, "", "/?leagueId=league-1&teamId=TEAM-1#coach-setup");
+    window.location.search = "?leagueId=league-1&teamId=TEAM-1";
+    window.location.hash = "#coach-setup";
+    expect(getLoginUrl()).toContain(encodeURIComponent("/?leagueId=league-1&teamId=TEAM-1#coach-setup"));
+    expect(getLoginUrl("google")).toContain("/.auth/login/google?post_login_redirect_uri=");
+    window.location.search = "";
+  });
+
+  it("serializes false calendar filters so they remain disabled in the destination", async () => {
+    mockSession({ role: "Coach", hash: "#home" });
+    mockHomeApi();
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Browse Available Slots" }));
+    expect(await screen.findByText("CALENDAR_PAGE")).toBeInTheDocument();
+    expectReplaceStateCallContaining(replaceStateSpy, "showEvents=0");
   });
 });

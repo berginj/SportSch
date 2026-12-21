@@ -11,6 +11,7 @@ import { useSession } from "./lib/useSession";
 import { trackPageView } from "./lib/telemetry";
 import { useKeyboardShortcuts, COMMON_SHORTCUTS } from "./lib/hooks/useKeyboardShortcuts";
 import { THEME_MODE, THEME_STORAGE_KEY } from "./lib/constants";
+import { getLoginUrl } from "./lib/navigation";
 
 const TopNav = lazy(() => import("./components/TopNav"));
 const OffersPage = lazy(() => import("./pages/OffersPage"));
@@ -178,7 +179,7 @@ export default function App() {
       updateLocationSearch((params) => {
         params.delete("inviteId");
         params.delete("leagueId");
-      }, { hash: "" });
+      });
       setInvite(null);
     };
 
@@ -203,15 +204,15 @@ export default function App() {
           <h1>Sports Scheduler</h1>
           <p>You're not signed in yet.</p>
           <div className="stack gap-2">
-            <a className="btn" href="/.auth/login/aad">
+            <a className="btn" href={getLoginUrl()}>
               Sign in with Microsoft
             </a>
-            <a className="btn" href="/.auth/login/google">
+            <a className="btn" href={getLoginUrl("google")}>
               Sign in with Google
             </a>
           </div>
           <div className="muted mt-3">
-            After signing in, come right back here.
+            {sessionError || "After signing in, come right back here."}
           </div>
         </div>
       </div>

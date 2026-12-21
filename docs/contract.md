@@ -14,9 +14,9 @@ Use these alongside this API contract for workflow-critical behavior:
 ## Cross-cutting rules
 
 ### Auth
-- Non-public `/api/*` calls assume the user is authenticated via Azure Static Web Apps EasyAuth.
+- Private `/api/*` calls assume the user is authenticated via Azure Static Web Apps EasyAuth.
 - The API may return 401 when the user is not signed in.
-- Public schedule and public calendar endpoints live under `/api/public/*`, require no auth, do not use cookies, and return only the public-safe schedule projection defined in this contract.
+- The current product has no public schedule, calendar subscription, or umpire-claim surfaces. The former design in section 8bb is deferred, not a runtime API.
 
 ### Base path
 - In Azure Static Web Apps, the API is exposed under `/api`. UI calls should use `/api/<route>` unless a different `VITE_API_BASE_URL` is configured.
@@ -26,15 +26,18 @@ Use these alongside this API contract for workflow-critical behavior:
 - Every league-scoped endpoint requires header: x-league-id: <leagueId>
 - Backend validates header presence and authorization (membership or global admin where specified).
 - UI persists the selected league id under localStorage key `gameswap_leagueId` and attaches it on every league-scoped request.
+- Signed-in users with no memberships may retain a requested league for the access workflow; it is not authorization. Accessible `leagueId` deep links take precedence over stored/home selections. Unscoped identity, league discovery, and `/accessrequests/mine` requests do not carry an implicit selected league.
+- Sign-in links preserve the current path, query and hash so invite and coach onboarding deep links survive authentication.
+- Coaches can reach `#practice` and `#coach-setup` from primary navigation as well as shared links; these are league-member workflows, not public surfaces.
 - Header-scoped private APIs must not accept route or query `leagueId` fallbacks. If a route contains a league id and it differs from `x-league-id`, reject the request.
-- Public endpoints are scoped by `publicSlug`, not `x-league-id`.
+- Deferred public designs use `publicSlug`, not `x-league-id`; they do not change the current private calendar boundary.
 
 ### Canonical data shapes (non-negotiable)
 - Division DTOs use `code`, `name`, and `isActive`.
 - Membership coach assignment uses nested `team: { division, teamId }`.
 - Fields use `FieldName`; `displayName` is the UI-facing composite label when present.
 - Practice portal one-off enablement is division-scoped.
-- Public schedule/calendar DTOs must use an allow-list projection only. Never return private table entities directly from public JSON.
+- If public surfaces are later approved, their DTOs must use an allow-list projection only. Never return private table entities directly from public JSON.
 
 ### Roles (locked)
 League role strings:
@@ -46,7 +49,7 @@ Global admin:
 - isGlobalAdmin is returned by /me. Global admins can create leagues and can perform any league-scoped admin action.
 
 ### MVP scope boundary
-MVP user-facing scope is league admins and coaches, with anonymous public schedule/calendar views. Registration, payments, parent workflows, public youth/person data, GameChanger sync, and full umpire management are deferred. Umpire 1.1 is limited to the public offering/claim workflow documented below, not authenticated umpire self-service.
+MVP user-facing scope is authenticated league admins and coaches. Public schedule/calendar views, external subscription links, registration, payments, parent workflows, public youth/person data, GameChanger sync, and public umpire offering/claims are deferred. The current authenticated umpire assignment workflow is documented separately in `docs/UMPIRE_ASSIGNMENT_BEHAVIORAL_CONTRACT.md`.
 
 ### Standard response envelope (non-negotiable)
 All JSON endpoints return one of:
@@ -528,8 +531,8 @@ the notes for required headers or roles.
 | GET | /leagues | `Functions/LeaguesFunctions.cs` | List leagues for current user. |
 | GET | /league | `Functions/LeaguesFunctions.cs` | Get current league details (requires `x-league-id`). |
 | PATCH | /league | `Functions/LeaguesFunctions.cs` | Update current league (requires `x-league-id`, LeagueAdmin). |
-| GET | /league/settings | `Functions/LeagueSettingsFunctions.cs` | Get current league public settings (requires `x-league-id`, LeagueAdmin). |
-| PATCH | /league/settings | `Functions/LeagueSettingsFunctions.cs` | Update current league public settings (requires `x-league-id`, LeagueAdmin). |
+| GET | /league/settings | `Functions/LeaguesFunctions.cs` | Get current league settings (requires `x-league-id`, LeagueAdmin). |
+| PATCH | /league/settings | `Functions/LeaguesFunctions.cs` | Update current league settings (requires `x-league-id`, LeagueAdmin). |
 | GET | /league/backup | `Functions/LeagueBackupFunctions.cs` | Get backup summary (requires `x-league-id`, LeagueAdmin). |
 | POST | /league/backup | `Functions/LeagueBackupFunctions.cs` | Save/overwrite league backup (requires `x-league-id`, LeagueAdmin). |
 | POST | /league/backup/restore | `Functions/LeagueBackupFunctions.cs` | Restore fields/divisions/season from backup (requires `x-league-id`, LeagueAdmin). |
@@ -599,10 +602,6 @@ the notes for required headers or roles.
 | POST | /schedule/slots/apply | `Functions/SlotGenerationFunctions.cs` | Generate availability slots (requires `x-league-id`, LeagueAdmin). |
 | POST | /availability-slots/clear | `Functions/ClearAvailabilitySlots.cs` | Delete availability slots for a division/date range (requires `x-league-id`, LeagueAdmin). |
 | GET | /calendar/ics | `Functions/CalendarFeed.cs` | Authenticated calendar ICS feed (requires `x-league-id`). |
-| GET | /public/leagues/{publicSlug}/schedule | `Functions/PublicScheduleFunctions.cs` | Anonymous public-safe schedule projection. |
-| GET | /public/leagues/{publicSlug}/calendar.ics | `Functions/PublicScheduleFunctions.cs` | Anonymous public-safe calendar subscription feed. |
-| GET | /public/leagues/{publicSlug}/umpire-offers | `Functions/PublicUmpireOfferFunctions.cs` | 1.1 anonymous public-safe umpire needs projection. |
-| POST | /public/leagues/{publicSlug}/umpire-offers/{offerId}/claims | `Functions/PublicUmpireOfferFunctions.cs` | 1.1 anonymous umpire claim submission. |
 | GET | /events | `Functions/GetEvents.cs` | List events (requires `x-league-id`). |
 | POST | /events | `Functions/CreateEvent.cs` | Create event (requires `x-league-id`, LeagueAdmin). |
 | PATCH | /events/{eventId} | `Functions/PatchEvent.cs` | Update event (requires `x-league-id`, LeagueAdmin). |
@@ -911,6 +910,7 @@ Response
 
 ### GET /accessrequests/mine
 Returns the caller's access requests across leagues.
+This is unscoped; do not implicitly attach the selected league. The access screen can refresh `/me` after approval to enter the newly accessible league without reloading.
 
 Response
 ```json
@@ -980,7 +980,7 @@ Response
     "role": "Coach",
     "status": "Sent",
     "team": { "division": "10U", "teamId": "TIGERS" },
-    "acceptUrl": "https://<app>/?inviteId=...&leagueId=ARL"
+    "acceptUrl": "https://<app>/?inviteId=...&leagueId=ARL#coach-setup"
   }
 }
 ```
@@ -988,6 +988,7 @@ Response
 ### POST /invites/accept
 Header: x-league-id
 Accepts an invite using the invite id from the magic link and the league scope from the request header.
+Requires a signed-in identity. Acceptance is idempotent for the same user; retrying does not consume the invite again and still ensures membership exists. The UI retains the invite destination hash after acceptance, and copied invite links use the current application origin.
 
 Body
 ```json
@@ -1855,9 +1856,9 @@ Query (all optional):
 Returns iCalendar (ICS) with slots + events.
 This authenticated feed remains header-scoped and unchanged by the public calendar feature.
 
-## 8bb) Public schedule and calendar
+## 8bb) Deferred public schedule and calendar design (not implemented)
 
-Public endpoints are anonymous, slug-scoped, and must not require `x-league-id`, cookies, EasyAuth, or invite tokens. Public JSON uses the standard response envelope. Public ICS returns `text/calendar`.
+These routes are not implemented or exposed. If approved later, public endpoints would be anonymous, slug-scoped, and must not require `x-league-id`, cookies, EasyAuth, or invite tokens. Public JSON would use the standard response envelope; public ICS would return `text/calendar`.
 
 Public schedule projection allow-list:
 - league display name
@@ -2143,4 +2144,4 @@ Legend: R = read, W = write/modify, A = approve/deny/admin action.
 | Events | R | R | W | W |
 | Users (home league) | - | - | - | W |
 
-Anonymous public visitors can read enabled public schedule/calendar endpoints only. They have no private API permissions.
+Anonymous visitors have no private API permissions; public schedule/calendar endpoints are not currently exposed.

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import CalendarPage from "../../pages/CalendarPage";
 import * as api from "../../lib/api";
 
@@ -163,6 +163,8 @@ async function expandWeekCards() {
 describe("CalendarPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.location.search = "";
+    window.location.hash = "";
     window.history.replaceState({}, "", "/");
     localStorage.getItem.mockImplementation((key) => {
       if (key === "calendar-use-new-view") return "true";
@@ -279,6 +281,17 @@ describe("CalendarPage", () => {
     fireEvent.change(screen.getByLabelText("Division"), { target: { value: "U10" } });
 
     expect(await screen.findByText("TEAM-3 vs TEAM-4")).toBeInTheDocument();
+  });
+
+  it("preserves explicit disabled filters on reload and writes them to the URL", async () => {
+    window.history.replaceState({}, "", "/?division=U12&showSlots=0&showEvents=0#calendar");
+    window.location.search = "?division=U12&showSlots=0&showEvents=0";
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    renderCalendarPage();
+    await waitFor(() => expect(screen.getByLabelText("Slots")).not.toBeChecked());
+    expect(screen.getByLabelText("Events")).not.toBeChecked();
+    expect(replaceStateSpy.mock.calls.some((call) => String(call[2]).includes("showSlots=0") && String(call[2]).includes("showEvents=0"))).toBe(true);
+    window.location.search = "";
   });
 
   it("filters the current page view by team without reloading data", async () => {

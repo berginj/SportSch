@@ -49,6 +49,18 @@ describe('api', () => {
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
+    it('does not scope or discard global session and access-discovery requests', async () => {
+      let league = 'league-a';
+      localStorage.getItem.mockImplementation(() => league);
+      let finish;
+      global.fetch.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+      const pending = apiFetch('/api/accessrequests/mine');
+      expect(global.fetch.mock.calls[0][1].headers.has(LEAGUE_HEADER_NAME)).toBe(false);
+      league = 'league-b';
+      finish({ ok: true, text: async () => JSON.stringify({ data: [] }) });
+      await expect(pending).resolves.toEqual([]);
+    });
+
     it('should attach x-league-id header from localStorage', async () => {
       localStorage.getItem.mockReturnValue('test-league-123');
 
