@@ -47,7 +47,7 @@ These are planning inputs, not current contract:
 - [docs/ui-improvement-plan.md](docs/ui-improvement-plan.md)
 
 ## Development
-- Use Node.js >= 22.12.0, .NET 8, and Azure Functions Core Tools v4. Run `npm ci`.
+- Use Node.js >= 22.12.0 (`.nvmrc` pins 22.24.0 for Azure Oryx compatibility), .NET 8, and Azure Functions Core Tools v4. Run `npm ci`.
 - Start Azure Storage emulator (Azurite), then run `func start --port 7072` from `api/` with `api/local.settings.example.json` copied to `api/local.settings.json`.
 - Run `npm run dev` at the repo root. Vite proxies `/api` to `http://localhost:7072`; set `VITE_API_PROXY_TARGET` in `.env.local` only when the Functions host differs. No CORS configuration is required for this setup. `VITE_API_BASE_URL` remains available for an explicit direct frontend API URL (requires CORS).
 - For local sign-in without EasyAuth, set `VITE_DEV_USER_ID` and `VITE_DEV_USER_EMAIL` in `.env.local`; Vite injects these only into proxied API requests. The Functions host must use `AZURE_FUNCTIONS_ENVIRONMENT=Development` and localhost. Never configure these headers in production.

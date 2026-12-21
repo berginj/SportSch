@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     name: Build and Deploy Job
     env:
-      NODE_VERSION: "22.20.0"
+      NODE_VERSION: "22.24.0"
     steps:
       - uses: actions/checkout@v4
         with:
