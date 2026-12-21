@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { THEME_MODE } from "../lib/constants";
+import { replaceLocation } from "../lib/locationState";
 
 const NotificationBell = lazy(() => import("./NotificationBell"));
 
@@ -23,6 +24,7 @@ export default function TopNav({ tab, setTab, me, leagueId, setLeagueId, theme =
   const isCoach = activeRole === "Coach";
 
   function pickLeague(id) {
+    if (id !== leagueId) replaceLocation({ clearParams: ["draftSeason", "draftDivision"] });
     setLeagueId(id);
   }
 
@@ -154,17 +156,17 @@ export default function TopNav({ tab, setTab, me, leagueId, setLeagueId, theme =
           </button>
           {isCoach && (
             <button
-              className={tab === "practice" ? "tab tab--active" : "tab"}
+              className={tab === "practice" || tab === "practice-signup" ? "tab tab--active" : "tab"}
               onClick={() => setTab("practice")}
               disabled={!hasLeagues}
-              title="Request and manage practice space"
-              aria-current={tab === "practice" ? "page" : undefined}
+              title="Book current practice space or rank historical preferences"
+              aria-current={tab === "practice" || tab === "practice-signup" ? "page" : undefined}
             >
               Practice
             </button>
           )}
-          {(isCoach || canManage) && (
-            <button className={tab === "practice-signup" ? "tab tab--active" : "tab"} onClick={() => setTab("practice-signup")} disabled={!hasLeagues} title="Rank historical practice preferences" aria-current={tab === "practice-signup" ? "page" : undefined}><span className="topnav__label-long">Practice signup</span><span className="topnav__label-short">Signup</span></button>
+          {canManage && !isCoach && (
+            <button className={tab === "practice-signup" ? "tab tab--active" : "tab"} onClick={() => setTab("practice-signup")} disabled={!hasLeagues} title="Review historical practice preferences" aria-current={tab === "practice-signup" ? "page" : undefined}>Practice signup</button>
           )}
           {(isCoach || canManage) && (
             <button className={tab === "draft" ? "tab tab--active" : "tab"} onClick={() => setTab("draft")} disabled={!hasLeagues} title="Player draft board" aria-current={tab === "draft" ? "page" : undefined}>Draft</button>

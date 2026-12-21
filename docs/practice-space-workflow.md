@@ -26,6 +26,7 @@ This document describes the normalized practice-space workflow now used by the a
   - request auto-approve or commissioner-review space
   - move an active request to another normalized block
   - cancel a pending or approved request
+  - the Practice navigation is shared with historical preferences; `Book current space` and `Rank historical preferences` switch between distinct workflows without implying a reservation
 - `Coach Onboarding`
   - hands coaches off to the Practice Portal
   - shows current normalized practice request status
@@ -36,6 +37,7 @@ This document describes the normalized practice-space workflow now used by the a
   - source and import date are shown; historical options are not guarantees of current availability and never mutate `GameSwapSlots` or practice requests
 - `Draft` (`#draft`)
   - commissioner selects season/division, participating teams, explicit first-round order and rounds, then imports CSV or Excel roster (`playerId,name,rank`; rank optional) and starts the draft
+  - the exact season label and division can be shared with `?draftSeason=<label>&draftDivision=<code>#draft`; the browser recalls the last choice per league without assuming a current draft season
   - roster import is validated before publication; duplicate IDs, missing names/IDs and invalid ranks report rows and do not replace the previous roster
   - snake order alternates rounds (A B C / C B A); coaches can select only on their own team's turn and duplicate/stale picks are rejected using Azure ETags
   - coaches can privately prioritize players; shared roster ranks are optional and do not determine team order

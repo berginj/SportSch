@@ -1667,7 +1667,6 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
 
       <section className="calendarHero" aria-labelledby="calendar-page-title">
         <div>
-          <div className="eyebrow">Schedule workspace</div>
           <h1 id="calendar-page-title" className="calendarHero__title">Calendar</h1>
           <p className="calendarHero__description">
             See what is scheduled, find open game opportunities, and resolve conflicts for {leagueId || "your league"}.
@@ -1834,6 +1833,7 @@ export default function CalendarPage({ me, leagueId, setLeagueId }) {
               >
                 {exporting ? "Exporting..." : "Export Schedule"}
               </button>
+              {exportFormat === "gamechanger" && <p className="subtle">GameChanger is a file import for organization admins; match team IDs to your active GameChanger teams before upload. No live sync.</p>}
             </>
           )}
         </div>

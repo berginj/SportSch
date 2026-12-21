@@ -102,6 +102,8 @@ export default function CoachDashboard({ leagueId, setTab }) {
             hasTeam={false}
             onBrowseAvailableSlots={openUnassignedOpenGames}
             onViewTeamSchedule={openUnassignedSchedule}
+            onPractice={() => setTab("practice")}
+            onDraft={() => setTab("draft")}
           />
         </div>
       </div>
@@ -187,6 +189,8 @@ export default function CoachDashboard({ leagueId, setTab }) {
           onOfferGameSlot={openOffersBoard}
           onBrowseAvailableSlots={openOpenGames}
           onViewTeamSchedule={openTeamSchedule}
+          onPractice={() => setTab("practice")}
+          onDraft={() => setTab("draft")}
         />
       </div>
 
@@ -328,7 +332,7 @@ function ActionItemsCard({
   );
 }
 
-function QuickActionsPanel({ hasTeam, onOfferGameSlot, onBrowseAvailableSlots, onViewTeamSchedule }) {
+function QuickActionsPanel({ hasTeam, onOfferGameSlot, onBrowseAvailableSlots, onViewTeamSchedule, onPractice, onDraft }) {
   return (
     <div className="card">
       <div className="card__header">
@@ -358,6 +362,8 @@ function QuickActionsPanel({ hasTeam, onOfferGameSlot, onBrowseAvailableSlots, o
         >
           View Team Schedule
         </button>
+        <button className="btn w-full justify-center" onClick={onPractice}>Practice</button>
+        <button className="btn w-full justify-center" onClick={onDraft}>Player draft</button>
       </div>
     </div>
   );

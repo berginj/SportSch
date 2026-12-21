@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
 import StatusCard from "../components/StatusCard";
 import Toast from "../components/Toast";
+import PracticeNavigation from "../components/PracticeNavigation";
 import { bookingLeadTime } from "../lib/scheduleTime";
 
 function getTodayDate() {
@@ -363,12 +364,9 @@ export default function PracticePortalPage({ me, leagueId }) {
       {error ? <div className="callout callout--error">{error}</div> : null}
       {availabilityError ? <div className="callout callout--error">{availabilityError}</div> : null}
 
-      {/* Migration Banner - New Simplified Practice Requests */}
-      <div className="callout">
-        Choose league-provided practice inventory below or <a href="#calendar">request practice from the calendar</a>.
-        Approval follows the league policy shown for each available time.
-        {" "}<a href="#practice-signup">Rank 2–3 historical practice preferences</a> separately; preferences do not reserve space.
-      </div>
+      <h1 className="h2">Practice</h1>
+      <PracticeNavigation active="booking" />
+      <p className="subtle">Book current league-provided space. Approval follows the policy shown for each time; <a href="#calendar">request practice from the calendar</a> if needed.</p>
 
       {movingRequest ? (
         <div className="callout callout--info">
@@ -465,24 +463,11 @@ export default function PracticePortalPage({ me, leagueId }) {
         </div>
       ) : null}
 
-      <div className="callout">
-        <div className="font-bold mb-2">Practice space for {coachName}</div>
-        <div className="subtle">
-          Query canonical availability for a specific date and optional time window, then book or move a practice request from the returned options. Shared bookings can reserve a named partner team when the slot is marked shareable.
-        </div>
-        <div className="row row--wrap gap-3 mt-3">
-          <a href="#practice-space-filters" className="link">Jump to filters</a>
-          <a href="#practice-space-available" className="link">Jump to available space</a>
-          <a href="#practice-space-requests" className="link">Jump to my requests</a>
-          <a href="#practice-space-help" className="link">How approvals and sharing work</a>
-        </div>
-      </div>
-
       <div className="card">
         <div className="card__header">
           <div>
             <div className="h2">Practice Space Summary</div>
-            <div className="subtle">Committed county field inventory aligned to SportsCH fields and request policy.</div>
+            <div className="subtle">Current requestable space for {coachName}. <a href="#practice-space-help" onClick={e => { e.preventDefault(); document.getElementById("practice-space-help")?.scrollIntoView(); }}>How approvals and sharing work</a></div>
           </div>
           <div className="row gap-2 items-end">
             <label title="Review one committed season at a time.">

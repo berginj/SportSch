@@ -201,6 +201,7 @@ describe("CalendarPage", () => {
     await screen.findByText("1 result");
     expect(screen.getByLabelText("Export format")).toHaveValue("sportsengine");
     fireEvent.change(screen.getByLabelText("Export format"), { target: { value: "gamechanger" } });
+    expect(screen.getByText(/GameChanger is a file import/)).toBeInTheDocument();
     expect(screen.getByLabelText("GameChanger team")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("GameChanger team"), { target: { value: "TEAM-1" } });
     expect(screen.getByLabelText("GameChanger team")).toHaveValue("TEAM-1");

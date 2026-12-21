@@ -2,14 +2,31 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
 import { ConfirmDialog } from "../components/Dialogs";
 import { useConfirmDialog } from "../lib/useDialogs";
+import { readLocationSearchParams, replaceLocation } from "../lib/locationState";
 
 const query = (season, division) => `?season=${encodeURIComponent(season)}&division=${encodeURIComponent(division)}`;
+const contextKey = leagueId => `gameswap_draft_context:${leagueId}`;
+
+function readDraftContext(leagueId, division) {
+  const params = readLocationSearchParams();
+  let remembered = {};
+  try {
+    const stored = window.localStorage.getItem(contextKey(leagueId));
+    if (stored) remembered = JSON.parse(stored) || {};
+  } catch {
+    // The board still works without browser storage.
+  }
+  return {
+    season: params.get("draftSeason") ?? remembered.season ?? "",
+    division: params.get("draftDivision") ?? remembered.division ?? division ?? "",
+  };
+}
 
 export default function DraftPage({ leagueId, me }) {
   const api = useLeagueApi(leagueId);
   const membership = me?.memberships?.find(m => m.leagueId === leagueId);
-  const [season, setSeason] = useState("");
-  const [division, setDivision] = useState(membership?.team?.division || "");
+  const [season, setSeason] = useState(() => readDraftContext(leagueId, membership?.team?.division).season);
+  const [division, setDivision] = useState(() => readDraftContext(leagueId, membership?.team?.division).division);
   const [divisions, setDivisions] = useState([]);
   const [data, setData] = useState(null);
   const [order, setOrder] = useState([]);
@@ -72,6 +89,11 @@ export default function DraftPage({ leagueId, me }) {
     [next[index], next[index + direction]] = [next[index + direction], next[index]];
     setOrder(next);
   }
+  function changeContext(seasonValue, divisionValue) {
+    setSeason(seasonValue); setDivision(divisionValue); setData(null);
+    replaceLocation({ setParams: { draftSeason: seasonValue, draftDivision: divisionValue } });
+    try { window.localStorage.setItem(contextKey(leagueId), JSON.stringify({ season: seasonValue, division: divisionValue })); } catch { /* optional browser recall */ }
+  }
   function rank(playerId) {
     const next = priorities.includes(playerId) ? priorities.filter(id => id !== playerId) : [...priorities, playerId];
     prioritiesDirty.current = true;
@@ -109,8 +131,8 @@ export default function DraftPage({ leagueId, me }) {
     <div className="card"><div className="card__header"><h1 className="h2">Player draft</h1><p className="subtle">League, season and division scoped. The commissioner sets the starting order; rounds alternate in snake order.</p></div><div className="card__body stack gap-3">
       {error && <div className="callout callout--error" role="alert">{error} {season && division && <button className="btn btn--sm" onClick={() => load()}>Retry</button>}</div>}{message && <div className="callout" role="status">{message}</div>}
       {connectionError && <div className="callout callout--error" role="alert">Live updates unavailable: {connectionError} <button className="btn btn--sm" onClick={() => load(true)}>Retry live updates</button></div>}
-      <div className="row gap-3"><label className="flex-1">Season<input className="input" value={season} placeholder="e.g. Spring 2027" onChange={e => { setSeason(e.target.value); setData(null); }} /></label><label className="flex-1">Division<select className="input" value={division} onChange={e => { setDivision(e.target.value); setData(null); }}><option value="">Select division</option>{divisions.map(d => <option key={d.code} value={d.code}>{d.name || d.code}</option>)}{division && !divisions.some(d => d.code === division) && <option value={division}>{division}</option>}</select></label></div>
-      {!season || !division ? <div className="callout">Select a season and division to open the board.</div> : !data && <div className="muted">Loading draft...</div>}
+      <div className="row gap-3"><label className="flex-1">Season<input className="input" value={season} placeholder="e.g. Spring 2027" onChange={e => changeContext(e.target.value, division)} /></label><label className="flex-1">Division<select className="input" value={division} onChange={e => changeContext(season, e.target.value)}><option value="">Select division</option>{divisions.map(d => <option key={d.code} value={d.code}>{d.name || d.code}</option>)}{division && !divisions.some(d => d.code === division) && <option value={division}>{division}</option>}</select></label></div>
+      {!season || !division ? <div className="callout">Select a season and division to open the board. Use the exact season label shared by your commissioner.</div> : !data && !error && <div className="muted">Loading draft...</div>}
     </div></div>
     {data && <><div className="card"><div className="card__header"><h2 className="h3">Draft progress</h2></div><div className="card__body stack gap-2">
       <div className="row gap-2"><span className="pill">{data.status}</span><span>{data.picks.length} / {data.teams.length * data.rounds} picks</span><span>{data.players.length - picked.size} remaining players</span></div>
@@ -121,7 +143,7 @@ export default function DraftPage({ leagueId, me }) {
       {admin && data.status === "active" && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "pause" }, "Draft paused.")}>Pause draft</button>}
       {admin && data.status === "paused" && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "resume" }, "Draft resumed.")}>Resume draft</button>}
       {admin && current && ["active", "paused"].includes(data.status) && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "skip", expectedPick: current.overall }, "Missed turn skipped; no player selected.")}>Skip missed turn</button>}
-      {data.status === "setup" && <div className="subtle">Commissioner setup is required before picks can be made.</div>}
+      {data.status === "setup" && <div className="subtle">{admin ? "Select at least two teams, save their order, import a roster, then start the draft." : "The commissioner has not started this draft. Check back when they publish the board."}</div>}
       {admin && data.status === "setup" && <><h3 className="h3">Commissioner setup</h3><p className="subtle">Select teams, then use Up/Down to edit the explicit initial order. Roster CSV or Excel: playerId,name,rank (optional). No contact or parent information. <a href="/samples/draft-roster.csv" download>Download a sample roster</a>.</p>
         <div className="row gap-2 flex-wrap">{data.availableTeams.map(t => <label key={t.teamId}><input type="checkbox" checked={order.includes(t.teamId)} onChange={e => setOrder(e.target.checked ? [...order, t.teamId] : order.filter(id => id !== t.teamId))} /> {t.name}</label>)}</div>
         {order.map((id, i) => <div key={id} className="row gap-2"><b>{i + 1}. {data.availableTeams.find(t => t.teamId === id)?.name || id}</b><button className="btn btn--sm" disabled={i === 0} onClick={() => move(i, -1)}>Up</button><button className="btn btn--sm" disabled={i === order.length - 1} onClick={() => move(i, 1)}>Down</button></div>)}
@@ -130,10 +152,11 @@ export default function DraftPage({ leagueId, me }) {
         <label>Roster file<input type="file" className="input" accept=".csv,.xlsx" onChange={e => setFile(e.target.files?.[0] || null)} /></label>
         <button className="btn" disabled={busy || !file} onClick={() => { const form = new FormData(); form.append("file", file); setImportErrors([]); action("/roster", "POST", form); }}>Import roster</button>
         {importErrors.length > 0 && <div className="callout callout--error" role="alert"><b>Roster not imported:</b><ul>{importErrors.map((e, i) => <li key={i}>Row {e.row}: {e.message}</li>)}</ul></div>}
-        <button className="btn btn--primary" disabled={busy || !data.players.length || order.length < 2} onClick={() => action("/start", "POST", null, "Draft started.")}>Start draft</button></>}
+        <button className="btn btn--primary" disabled={busy || !data.players.length || order.length < 2} onClick={() => action("/start", "POST", null, "Draft started.")}>Start draft</button>
+        {(!data.players.length || order.length < 2) && <p className="subtle">Before starting: {!data.players.length ? "import a roster" : ""}{!data.players.length && order.length < 2 ? " and " : ""}{order.length < 2 ? "select at least two teams" : ""}.</p>}</>}
     </div></div>
     <div className="card"><div className="card__header"><h2 className="h3">Players</h2></div><div className="card__body stack gap-2">
-      {!players.length && <p className="muted">No roster imported yet.</p>}
+      {!players.length && <p className="muted">{admin ? "No roster imported yet. Use Commissioner setup to import a CSV or Excel file." : "No roster published yet. The commissioner will import it before the draft starts."}</p>}
       {!admin && players.length > 0 && <button className="btn" disabled={busy} onClick={() => action("/priorities", "PUT", { playerIds: priorities }, "Personal priorities saved.")}>Save personal priorities</button>}
       {!admin && priorities.length > 0 && <div className="stack gap-2">{priorities.map((id, i) => <div key={id} className="row gap-2"><b>#{i + 1} {data.players.find(p => p.playerId === id)?.name || id}</b><button className="btn btn--sm" disabled={i === 0} onClick={() => movePriority(i, -1)}>Up</button><button className="btn btn--sm" disabled={i === priorities.length - 1} onClick={() => movePriority(i, 1)}>Down</button></div>)}</div>}
       {players.map(p => <div key={p.playerId} className="row gap-2 items-center"><div className="flex-1"><b>{p.name}</b> <span className="subtle">#{p.playerId}{p.rank ? ` · Rank ${p.rank}` : ""}</span></div>

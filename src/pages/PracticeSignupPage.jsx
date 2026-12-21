@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
-import { navigateToManageTab } from "../lib/navigation";
+import { navigateToDraft, navigateToManageTab } from "../lib/navigation";
+import PracticeNavigation from "../components/PracticeNavigation";
 
 export default function PracticeSignupPage({ leagueId, me }) {
   const api = useLeagueApi(leagueId);
@@ -53,7 +54,7 @@ export default function PracticeSignupPage({ leagueId, me }) {
   const options = data?.options || [];
   const selectedOptions = selected.map(id => options.find(o => o.id === id) || { id, fieldName: "Unavailable in the current import" });
   return <div className="container stack gap-4">
-    <div className="card"><div className="card__header"><h1 className="h2">Practice signup</h1><p className="subtle">Rank 2–3 historical options for your team. These are preferences, not reservations or a guarantee of current availability.</p></div><div className="card__body stack gap-3">
+    <div className="card"><div className="card__header"><h1 className="h2">Practice signup</h1><PracticeNavigation active="preferences" /><p className="subtle">Rank 2–3 historical options for your team. These are preferences, not reservations or a guarantee of current availability.</p></div><div className="card__body stack gap-3">
       {error && <div className="callout callout--error" role="alert">{error} <button className="btn btn--sm" onClick={() => load(season)}>Retry</button></div>}
       {message && <div className="callout" role="status">{message}</div>}
       {loading && <div className="muted" role="status">Loading historical availability...</div>}
@@ -63,7 +64,8 @@ export default function PracticeSignupPage({ leagueId, me }) {
       </select></label>
       {data && <div className="subtle">Source: {data.source || "No source imported"}{data.asOf ? ` · Imported ${new Date(data.asOf).toLocaleDateString()}` : ""} · All times US/Eastern</div>}
       {admin && <div className="callout">Import or update historical data in <a href="#manage" onClick={e => { e.preventDefault(); navigateToManageTab(null, "field-inventory"); }}>Manage → Field Inventory Import</a>. Use a county .xlsx workbook (see docs/2026 AGSA Spring Field Grid (1).xlsx for the bundled example); select tabs, preview and commit for the historical season.</div>}
-      {data && !options.length && <div className="callout" role="status">No historical availability is available for this season/division. Ask a commissioner to import and commit field inventory.</div>}
+      {data && !options.length && <div className="callout" role="status">No historical availability is available for this season/division. Ask a commissioner to import and commit field inventory. <a href="#practice">Book current practice space</a> instead if you need a reservation.</div>}
+      {season && <a className="link" href="#draft" onClick={e => { e.preventDefault(); navigateToDraft(null, { season, division: data?.division || "" }); }}>Open player draft for this season</a>}
       {!admin && <><h2 className="h3">Your ranked preferences ({selected.length}/3)</h2>
         {!selected.length && <p className="subtle">Choose 2–3 distinct options below, then use Up/Down to rank them. Your first choice is the highest priority.</p>}
         {selectedOptions.map((o, i) => <div key={o.id} className="row gap-2 items-center"><b>#{i + 1}</b><span className="flex-1">{o.fieldName} · {o.date} {o.startTime}–{o.endTime}</span><button className="btn btn--sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move option ${i + 1} up`}>Up</button><button className="btn btn--sm" disabled={i === selected.length - 1} onClick={() => move(i, 1)} aria-label={`Move option ${i + 1} down`}>Down</button><button className="btn btn--sm" onClick={() => setSelected(selected.filter(id => id !== o.id))} aria-label={`Remove option ${i + 1}`}>Remove</button></div>)}

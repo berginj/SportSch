@@ -29,7 +29,7 @@ Use these alongside this API contract for workflow-critical behavior:
 - Signed-in users with no memberships may retain a requested league for the access workflow; it is not authorization. Accessible `leagueId` deep links take precedence over stored/home selections. Unscoped identity, league discovery, and `/accessrequests/mine` requests do not carry an implicit selected league.
 - Sign-in links preserve the current path, query and hash so invite and coach onboarding deep links survive authentication.
 - Coaches can reach `#practice` and `#coach-setup` from primary navigation as well as shared links; these are league-member workflows, not public surfaces.
-- Coaches and commissioners can reach `#practice-signup` and `#draft` from primary navigation. Both are authenticated, header-scoped league workflows.
+- Coaches reach `#practice-signup` from Practice and the coach dashboard; commissioners can reach it directly from primary navigation. `#draft` remains primary navigation; `draftSeason`/`draftDivision` preserve board context and the browser recalls the last selected context per league. Both are authenticated, header-scoped league workflows.
 - Header-scoped private APIs must not accept route or query `leagueId` fallbacks. If a route contains a league id and it differs from `x-league-id`, reject the request.
 - Deferred public designs use `publicSlug`, not `x-league-id`; they do not change the current private calendar boundary.
 

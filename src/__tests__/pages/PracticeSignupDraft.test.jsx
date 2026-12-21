@@ -16,7 +16,14 @@ const options = [
 const signup = { seasonLabel: "Spring 2026", seasons: ["Spring 2026"], division: "D", teamId: "A", source: "county.xlsx", asOf: "2026-04-01", options, optionIds: [], teams: [] };
 const draft = { season: "Spring", division: "D", status: "active", teams: [{ teamId: "A", name: "Team A" }, { teamId: "B", name: "Team B" }], availableTeams: [], players: [{ playerId: "1", name: "One", rank: 1 }, { playerId: "2", name: "Two", rank: 2 }], picks: [], priorities: [], rounds: 1, current: { overall: 1, round: 1, pickInRound: 1, teamId: "A" }, next: { overall: 2, round: 1, pickInRound: 2, teamId: "B" }, coachTeamId: "A", canManage: false };
 
-beforeEach(() => { api.apiFetch.mockReset(); });
+beforeEach(() => {
+  api.apiFetch.mockReset();
+  window.history.replaceState({}, "", "/");
+  window.location.search = "";
+  window.location.hash = "";
+  localStorage.getItem.mockReturnValue(null);
+  localStorage.setItem.mockClear();
+});
 
 describe("practice signup and draft", () => {
   it("ranks 2–3 distinct options, reorders and saves persisted order", async () => {
@@ -50,6 +57,32 @@ describe("practice signup and draft", () => {
     expect(await screen.findByText(/No historical availability/)).toBeInTheDocument();
     expect(screen.getByText(/Field Inventory Import/)).toBeInTheDocument();
     expect(screen.getByText("Team A (D)")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Practice workflows" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Book current space" })).toHaveAttribute("href", "#practice");
+    expect(screen.getByRole("link", { name: "Rank historical preferences" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("restores draft context from a shareable URL and remembers changes only for that league", async () => {
+    window.history.replaceState({}, "", "/?draftSeason=Shared&draftDivision=D#draft");
+    window.location.search = "?draftSeason=Shared&draftDivision=D";
+    api.apiFetch.mockImplementation(path => path === "/api/divisions" ? Promise.resolve([{ code: "D", name: "Division D" }]) : Promise.resolve({ ...draft, status: "setup", players: [] }));
+    const { unmount } = render(<DraftPage leagueId="league" me={me} />);
+    expect(await screen.findByText(/The commissioner has not started/)).toBeInTheDocument();
+    expect(screen.getByText(/No roster published yet/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Season")).toHaveValue("Shared");
+    expect(api.apiFetch).toHaveBeenCalledWith("/api/draft?season=Shared&division=D", expect.anything());
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Updated" } });
+    expect(localStorage.setItem).toHaveBeenCalledWith("gameswap_draft_context:league", JSON.stringify({ season: "Updated", division: "D" }));
+    unmount();
+    window.history.replaceState({}, "", "/#draft");
+    window.location.search = "";
+    localStorage.getItem.mockImplementation(key => key === "gameswap_draft_context:league" ? JSON.stringify({ season: "Updated", division: "D" }) : null);
+    const second = render(<DraftPage leagueId="league" me={me} />);
+    expect(screen.getByLabelText("Season")).toHaveValue("Updated");
+    second.unmount();
+    render(<DraftPage leagueId="other" me={{ memberships: [] }} />);
+    expect(screen.getByLabelText("Season")).toHaveValue("");
+    expect(screen.getByLabelText("Division")).toHaveValue("");
   });
 
   it("shows current and next team, and sends expected pick and private priority", async () => {

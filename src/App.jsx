@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import StatusCard from "./components/StatusCard";
 import {
   readHashValue,
@@ -109,6 +109,16 @@ export default function App() {
     if (!hasMemberships && isGlobalAdmin && !hasLeagueContext && !nonLeaguePages.has(tab)) return "admin";
     return tab;
   }, [tab, hasMemberships, isGlobalAdmin, canManage, leagueId]);
+  const previousTab = useRef(effectiveTab);
+
+  useEffect(() => {
+    if (previousTab.current === effectiveTab) return;
+    previousTab.current = effectiveTab;
+    if (typeof document !== "undefined") {
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  }, [effectiveTab]);
 
   useEffect(() => {
     if (!me) return;

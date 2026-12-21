@@ -44,6 +44,10 @@ export function navigateToAdminSection(setTab, adminSection = "") {
   navigateWithHash(setTab, "admin", { adminSection }, ["manageTab"]);
 }
 
+export function navigateToDraft(setTab, { season = "", division = "" } = {}) {
+  navigateWithHash(setTab, "draft", { draftSeason: season, draftDivision: division }, ["manageTab", "adminSection"]);
+}
+
 export function navigateToOffersTab(setTab, { division = "", slotType = "" } = {}) {
   navigateWithHash(
     setTab,

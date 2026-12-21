@@ -20,21 +20,34 @@ test("practice signup and draft navigation fit mobile and desktop", async ({ pag
   await page.getByRole("button", { name: "Draft" }).click();
   await expect(page.getByRole("heading", { name: "Player draft" })).toBeVisible();
   await page.getByLabel("Season").fill("Spring");
-  await expect(page.getByText("No roster imported yet.")).toBeVisible();
+  await expect(page.getByText("No roster published yet. The commissioner will import it before the draft starts.")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("button", { name: "Home" }).click();
   await expect(page.getByRole("heading", { name: "Coach Dashboard" })).toBeVisible();
   await expect(page.getByText("Team A", { exact: true })).toBeVisible();
-  await page.screenshot({ path: `test-results/coach-home-${testInfo.project.name}.png` });
+  await page.screenshot({ path: `test-results/coach-home-${testInfo.project.name}.png`, animations: "disabled" });
   if (page.viewportSize().width < 500) {
     const nav = await page.locator(".topnav").boundingBox();
     expect(nav.height).toBeLessThan(130);
     expect(await page.getByRole("button", { name: "Calendar" }).count()).toBeGreaterThan(0);
   }
-  await page.getByTitle("Rank historical practice preferences").click();
+  await page.locator(".topnav").getByRole("button", { name: "Practice", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Practice", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Practice workflows" }).getByRole("link", { name: "Book current space" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Rank historical preferences" }).click();
   await expect(page.getByRole("heading", { name: "Practice signup" })).toBeVisible();
+  const preferenceLink = page.getByRole("navigation", { name: "Practice workflows" }).getByRole("link", { name: "Rank historical preferences" });
+  await expect(preferenceLink).toHaveAttribute("aria-current", "page");
+  await preferenceLink.focus();
+  expect(await preferenceLink.evaluate(el => el === document.activeElement)).toBe(true);
+  await page.screenshot({ path: `test-results/practice-signup-${testInfo.project.name}.png`, animations: "disabled" });
+  await page.getByRole("link", { name: "Open player draft for this season" }).click();
+  await expect(page.getByLabel("Season")).toHaveValue("Spring 2026");
+  expect(new URL(page.url()).searchParams.get("draftSeason")).toBe("Spring 2026");
+  await page.screenshot({ path: `test-results/draft-${testInfo.project.name}.png`, animations: "disabled" });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Coach Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Practice signup" })).toBeVisible();
 });
 
 test("signed-out raw Azure HTML is replaced with accessible sign-in actions", async ({ page }) => {

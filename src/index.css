@@ -632,6 +632,10 @@
   }
 
   .topnav__label-short { display: none; }
+  .workflow-switch { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .workflow-switch__item { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.35rem 0.65rem; color: var(--muted); text-decoration: none; }
+  .workflow-switch__item.is-active { color: var(--text); border-color: var(--accent); font-weight: 600; }
+  .workflow-switch__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .signedOut .btn { color: var(--text); border-color: var(--border); }
   :root[data-theme="dark"] .signedOut .btn { color: var(--text); background: var(--surface); }
 

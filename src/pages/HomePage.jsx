@@ -281,13 +281,15 @@ export default function HomePage({ me, leagueId, setLeagueId, setTab }) {
       <div className="layoutPreview layoutPreview--admin">
         <div className="layoutHeader">
           <div>
-            <div className="layoutTitle">League admin desk</div>
+            <h1 className="layoutTitle">League admin desk</h1>
             <div className="layoutMeta">Power tasks for {leagueId || "your league"}</div>
           </div>
           <div className="layoutRow">
             <button className="btn" onClick={() => navigateToManageTab(setTab, "commissioner")}>League Management</button>
             <button className="btn" onClick={() => navigateToOffersTab(setTab, { division, slotType: "offer" })}>Create offer/request</button>
             <button className="btn" onClick={openAccessRequests}>Access requests</button>
+            <button className="btn" onClick={() => setTab("practice-signup")}>Practice preferences</button>
+            <button className="btn" onClick={() => setTab("draft")}>Player draft</button>
           </div>
         </div>
         <div className="layoutGrid">

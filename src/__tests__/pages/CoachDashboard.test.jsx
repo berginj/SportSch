@@ -113,5 +113,10 @@ describe("CoachDashboard", () => {
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("showEvents=1"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("status=Confirmed"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith({}, "", expect.stringContaining("teamId=TEAM-1"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Practice" }));
+    expect(setTab).toHaveBeenLastCalledWith("practice");
+    fireEvent.click(screen.getByRole("button", { name: "Player draft" }));
+    expect(setTab).toHaveBeenLastCalledWith("draft");
   });
 });
