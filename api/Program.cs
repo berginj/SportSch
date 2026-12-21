@@ -47,6 +47,10 @@ var host = new HostBuilder()
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<INotificationPreferencesRepository, NotificationPreferencesRepository>();
         services.AddScoped<IFieldInventoryImportRepository, FieldInventoryImportRepository>();
+        services.AddScoped<IPracticeSignupRepository, PracticeSignupRepository>();
+        services.AddScoped<IPracticeSignupService, PracticeSignupService>();
+        services.AddScoped<IDraftRepository, DraftRepository>();
+        services.AddScoped<IDraftService, DraftService>();
 
         // Umpire Management Repositories
         services.AddScoped<IUmpireProfileRepository, UmpireProfileRepository>();

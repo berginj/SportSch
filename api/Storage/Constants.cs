@@ -71,6 +71,10 @@ public static class Constants
         public const string FieldInventoryDivisionAliases = "GameSwapFieldInventoryDivisionAliases";
         public const string FieldInventoryTeamAliases = "GameSwapFieldInventoryTeamAliases";
         public const string FieldInventoryGroupPolicies = "GameSwapFieldInventoryGroupPolicies";
+        public const string PracticePreferences = "GameSwapPracticePreferences";
+        public const string DraftBoards = "GameSwapDraftBoards";
+        public const string DraftPlayers = "GameSwapDraftPlayers";
+        public const string DraftPriorities = "GameSwapDraftPriorities";
     }
 
     public static class Pk
@@ -136,6 +140,11 @@ public static class Constants
         public static string FieldInventoryDivisionAliases(string leagueId) => $"FINVDIVALIAS|{leagueId}";
         public static string FieldInventoryTeamAliases(string leagueId) => $"FINVTEAMALIAS|{leagueId}";
         public static string FieldInventoryGroupPolicies(string leagueId) => $"FINVGROUPPOLICY|{leagueId}";
+        public static string PracticePreferences(string leagueId, string season) => $"PRACPREF|{leagueId}|{WorkflowSeason(season)}";
+        public static string DraftBoards(string leagueId, string season, string division) => $"DRAFT|{leagueId}|{WorkflowSeason(season)}|{division}";
+        public static string DraftPlayers(string leagueId, string importId) => $"DRAFTPLAYER|{leagueId}|{importId}";
+        public static string DraftPriorities(string leagueId, string season, string division, string userId) => $"DRAFTPRIORITY|{leagueId}|{WorkflowSeason(season)}|{division}|{userId}";
+        private static string WorkflowSeason(string season) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(season.Trim().ToUpperInvariant())))[..24];
 
         // Umpire offering claims (1.1): PK = UMPIRECLAIM|{leagueId}|{division}|{slotId}, RK = claimId
         public static string UmpireClaims(string leagueId, string division, string slotId)

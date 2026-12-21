@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Azure.Data.Tables;
+using GameSwap.Functions.Models;
+using GameSwap.Functions.Repositories;
+using GameSwap.Functions.Services;
+using GameSwap.Functions.Storage;
+using Moq;
+using Xunit;
+
+namespace GameSwap.Tests.Services;
+
+public class PracticeSignupDraftTests
+{
+    private readonly Mock<IMembershipRepository> memberships = new();
+    private readonly Mock<ITeamRepository> teams = new();
+    private readonly Mock<IFieldInventoryImportRepository> inventory = new();
+    private readonly Mock<IDivisionRepository> divisions = new();
+    private readonly MemoryDraft draft = new();
+    private readonly MemoryPreferences preferences = new();
+    private readonly CorrelationContext context = CorrelationContext.Create("admin", "league");
+
+    public PracticeSignupDraftTests()
+    {
+        memberships.Setup(x => x.GetMembershipAsync("admin", "league")).ReturnsAsync(Member("LeagueAdmin", "", ""));
+        memberships.Setup(x => x.GetMembershipAsync("a", "league")).ReturnsAsync(Member("Coach", "D", "A"));
+        memberships.Setup(x => x.GetMembershipAsync("b", "league")).ReturnsAsync(Member("Coach", "D", "B"));
+        memberships.Setup(x => x.GetMembershipAsync("c", "league")).ReturnsAsync(Member("Coach", "D", "C"));
+        memberships.Setup(x => x.GetMembershipAsync("other", "league")).ReturnsAsync(Member("Coach", "OTHER", "A"));
+        teams.Setup(x => x.QueryTeamsByDivisionAsync("league", "D")).ReturnsAsync(new List<TableEntity> { Team("A"), Team("B"), Team("C") });
+        teams.Setup(x => x.GetTeamAsync("league", "D", "A")).ReturnsAsync(Team("A"));
+        teams.Setup(x => x.GetTeamAsync("league", "D", "B")).ReturnsAsync(Team("B"));
+        inventory.Setup(x => x.GetCommitRunsAsync("league")).ReturnsAsync(new List<FieldInventoryCommitRunEntity> { new() { SeasonLabel = "Spring 2026", CreatedAt = DateTimeOffset.UtcNow } });
+        inventory.Setup(x => x.GetDivisionAliasesAsync("league")).ReturnsAsync(new List<FieldInventoryDivisionAliasEntity>());
+        divisions.Setup(x => x.QueryDivisionsAsync("league")).ReturnsAsync(new List<TableEntity>());
+        inventory.Setup(x => x.GetLiveRecordsAsync("league", "Spring 2026")).ReturnsAsync(new List<FieldInventoryLiveRecordEntity> {
+            Record("one", "2026-04-01", "09:00", "13:30"), Record("two", "2026-04-02", "09:00", "10:30"),
+            Record("other", "2026-04-03", "09:00", "10:30", "OTHER")
+        });
+    }
+
+    [Fact]
+    public async Task PreferencesRequireTwoOrThreeDistinctOptionsAndPersistRank()
+    {
+        var service = Signup();
+        var view = await service.GetAsync(null, "a", context);
+        Assert.Equal(4, view.Options.Count);
+        Assert.Equal("historical.xlsx", view.Source);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.SaveAsync("Spring 2026", new(["x"]), "a", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.SaveAsync("Spring 2026", new([view.Options[0].Id, view.Options[0].Id]), "a", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.SaveAsync("Spring 2026", new([view.Options[0].Id, view.Options[1].Id, view.Options[2].Id, view.Options[3].Id]), "a", context));
+        var ids = new List<string> { view.Options[2].Id, view.Options[0].Id, view.Options[1].Id };
+        var saved = await service.SaveAsync("Spring 2026", new(ids), "a", context);
+        Assert.Equal(ids, saved.OptionIds);
+        Assert.Equal(ids, (await service.GetAsync("Spring 2026", "a", context)).OptionIds);
+        Assert.Equal(ids, (await service.GetAsync("Spring 2026", "admin", context)).Teams.Single().OptionIds);
+        Assert.Equal("A", preferences.Items.Single().TeamId);
+    }
+
+    [Fact]
+    public async Task SnakeDraftEnforcesTurnsEligibilityAndConcurrentPicks()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring", "D", new(["A", "B", "C"], 2), "admin", context);
+        var import = await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank\n1,One,1\n2,Two,2\n3,Three,3\n4,Four,4\n5,Five,5\n6,Six,6\n7,Seven,7"), "admin", context);
+        Assert.Equal(7, import.Imported);
+        var started = await service.StartAsync("Spring", "D", "admin", context);
+        Assert.Equal("A", started.Current!.TeamId);
+        Assert.Equal("B", started.Next!.TeamId);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("1", 1), "b", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("1", 1), "other", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("missing", 1), "a", context));
+        var one = await service.PickAsync("Spring", "D", new("1", 1), "a", context);
+        Assert.Equal("B", one.Current!.TeamId);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("2", 1), "b", context));
+        await service.PickAsync("Spring", "D", new("2", 2), "b", context);
+        var round = await service.PickAsync("Spring", "D", new("3", 3), "c", context);
+        Assert.Equal("C", round.Current!.TeamId);
+        Assert.Equal("B", round.Next!.TeamId);
+        await service.PickAsync("Spring", "D", new("4", 4), "c", context);
+        await service.PickAsync("Spring", "D", new("5", 5), "b", context);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("1", 6), "a", context));
+        var end = await service.PickAsync("Spring", "D", new("6", 6), "a", context);
+        Assert.Equal("completed", end.Status);
+        Assert.Null(end.Current);
+        Assert.Equal(new[] { "A", "B", "C", "C", "B", "A" }, end.Picks.Select(p => p.TeamId));
+    }
+
+    [Fact]
+    public async Task ConcurrentPicksRejectStaleTurnAndPersonalRankingsStayPrivate()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 2), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n2,Two\n3,Three\n4,Four"), "admin", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        await service.PrioritiesAsync("Spring", "D", new(["2", "1"]), "a", context);
+        Assert.Empty((await service.GetAsync("Spring", "D", "b", context)).Priorities);
+        draft.Gate = true;
+        var first = service.PickAsync("Spring", "D", new("1", 1), "a", context);
+        var second = service.PickAsync("Spring", "D", new("2", 1), "a", context);
+        var results = await Task.WhenAll(first.ContinueWith(t => t.IsCompletedSuccessfully), second.ContinueWith(t => t.IsCompletedSuccessfully));
+        Assert.Equal(1, results.Count(x => x));
+        Assert.Single((await service.GetAsync("Spring", "D", "admin", context)).Picks);
+    }
+
+    [Fact]
+    public async Task InvalidRosterIsTransactionalAndShowsRows()
+    {
+        var service = Draft();
+        var result = await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n1,Duplicate\n2,"), "admin", context);
+        Assert.Equal(0, result.Imported);
+        Assert.Contains(result.Errors, e => e.Row == 3 && e.Message.Contains("Duplicate"));
+        Assert.Contains(result.Errors, e => e.Row == 4);
+        Assert.Empty(draft.Players);
+        Assert.Empty((await service.GetAsync("Spring", "D", "admin", context)).Players);
+    }
+
+    [Fact]
+    public async Task ExcelRosterUsesTheSameValidation()
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, true))
+        {
+            Write(archive, "xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Roster\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            Write(archive, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+            Write(archive, "xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>playerId</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>name</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>P1</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t>Player One</t></is></c></row></sheetData></worksheet>");
+        }
+        var result = await Draft().ImportAsync("Spring", "D", "roster.xlsx", stream.ToArray(), "admin", context);
+        Assert.Equal(1, result.Imported);
+        Assert.Empty(result.Errors);
+        Assert.Equal("Player One", draft.Players.Single().Name);
+    }
+
+    [Fact]
+    public async Task CommissionerCanPauseResumeSkipAndExportWithoutAutoPicking()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 1), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n2,Two"), "admin", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.ControlAsync("Spring", "D", new("pause", null), "a", context));
+        Assert.Equal("paused", (await service.ControlAsync("Spring", "D", new("pause", null), "admin", context)).Status);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring", "D", new("1", 1), "a", context));
+        Assert.Equal("active", (await service.ControlAsync("Spring", "D", new("resume", null), "admin", context)).Status);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.ControlAsync("Spring", "D", new("skip", 2), "admin", context));
+        var skipped = await service.ControlAsync("Spring", "D", new("skip", 1), "admin", context);
+        Assert.True(skipped.Picks.Single().Skipped);
+        Assert.Null(skipped.Picks.Single().PlayerId);
+        Assert.Equal("admin", skipped.Picks.Single().Actor);
+        var end = await service.PickAsync("Spring", "D", new("1", 2), "b", context);
+        Assert.Equal("completed", end.Status);
+        Assert.DoesNotContain("One", await service.ExportAsync("Spring", "D", "A", "a", context));
+        Assert.Contains("One", await service.ExportAsync("Spring", "D", "B", "admin", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.ExportAsync("Spring", "D", "B", "a", context));
+    }
+
+    [Fact]
+    public async Task PracticeConflictsAreVisibleAndAssignmentsAreExplicitAndExclusive()
+    {
+        var service = Signup();
+        var view = await service.GetAsync("Spring 2026", "a", context);
+        var ids = new List<string> { view.Options[0].Id, view.Options[1].Id };
+        await service.SaveAsync("Spring 2026", new(ids), "a", context);
+        await service.SaveAsync("Spring 2026", new(ids), "b", context);
+        Assert.Equal(2, (await service.GetAsync("Spring 2026", "admin", context)).Conflicts.Count);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.AssignAsync("Spring 2026", new("A", "D", ids[0]), "a", context));
+        await service.AssignAsync("Spring 2026", new("A", "D", ids[0]), "admin", context);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.AssignAsync("Spring 2026", new("B", "D", ids[0]), "admin", context));
+        await service.AssignAsync("Spring 2026", new("A", "D", ids[0], true), "admin", context);
+        await service.AssignAsync("Spring 2026", new("B", "D", ids[0]), "admin", context);
+        Assert.Equal("B", (await service.GetAsync("Spring 2026", "admin", context)).Assignments.Single().TeamId);
+    }
+
+    private static void Write(ZipArchive archive, string path, string content)
+    {
+        using var writer = new StreamWriter(archive.CreateEntry(path).Open());
+        writer.Write(content);
+    }
+
+    private PracticeSignupService Signup() => new(preferences, inventory.Object, memberships.Object, teams.Object, divisions.Object);
+    private DraftService Draft() => new(draft, memberships.Object, teams.Object);
+    private static TableEntity Member(string role, string division, string team) => new("u", "league") { ["Role"] = role, ["Division"] = division, ["TeamId"] = team };
+    private static TableEntity Team(string id) => new("p", id) { ["Name"] = id };
+    private static FieldInventoryLiveRecordEntity Record(string id, string date, string start, string end, string division = "D") => new() { Id = id, FieldId = id, FieldName = id, Date = date, StartTime = start, EndTime = end, AssignedDivision = division, AvailabilityStatus = "available", UtilizationStatus = "not_used", SourceWorkbookUrl = "historical.xlsx" };
+
+    private sealed class MemoryPreferences : IPracticeSignupRepository
+    {
+        public List<PracticePreference> Items { get; } = [];
+        private List<PracticeAssignment> assignments = [];
+        private int revision;
+        public Task<List<PracticePreference>> ListAsync(string league, string season) => Task.FromResult(Items.ToList());
+        public Task SaveAsync(string league, string season, PracticePreference preference) { Items.RemoveAll(x => x.TeamId == preference.TeamId); Items.Add(preference); return Task.CompletedTask; }
+        public Task<(List<PracticeAssignment> Items, string? ETag)> AssignmentsAsync(string league, string season) => Task.FromResult((assignments.ToList(), revision == 0 ? null : revision.ToString()));
+        public Task<bool> SaveAssignmentsAsync(string league, string season, List<PracticeAssignment> values, string? etag) { if ((revision == 0 ? null : revision.ToString()) != etag) return Task.FromResult(false); assignments = values.ToList(); revision++; return Task.FromResult(true); }
+    }
+
+    private sealed class MemoryDraft : IDraftRepository
+    {
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private readonly TaskCompletionSource simultaneous = new();
+        private int readers;
+        public bool Gate;
+        public List<DraftPlayer> Players { get; } = [];
+        private DraftBoardState state = new();
+        private readonly Dictionary<string, List<string>> priorities = new();
+        private int revision;
+        public async Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division)
+        {
+            await gate.WaitAsync();
+            var snapshot = (new DraftBoardState { Season = state.Season, Division = state.Division, Status = state.Status, TeamIds = state.TeamIds.ToList(), Picks = state.Picks.ToList(), RosterImportId = state.RosterImportId, Rounds = state.Rounds }, revision == 0 ? null : revision.ToString());
+            gate.Release();
+            if (Gate && Interlocked.Increment(ref readers) <= 2) { if (readers == 2) simultaneous.SetResult(); await simultaneous.Task; }
+            return snapshot;
+        }
+        public async Task<bool> SaveAsync(string league, string season, string division, DraftBoardState next, string? etag)
+        {
+            await gate.WaitAsync();
+            try { if ((revision == 0 ? null : revision.ToString()) != etag) return false; state = next; revision++; return true; } finally { gate.Release(); }
+        }
+        public Task<List<DraftPlayer>> PlayersAsync(string league, string importId) => Task.FromResult(Players.ToList());
+        public Task ImportPlayersAsync(string league, string importId, List<DraftPlayer> players) { Players.AddRange(players); return Task.CompletedTask; }
+        public Task DeleteImportAsync(string league, string importId) { Players.Clear(); return Task.CompletedTask; }
+        public Task<List<string>> PrioritiesAsync(string league, string season, string division, string user) => Task.FromResult(priorities.TryGetValue(user, out var result) ? result : []);
+        public Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> value) { priorities[user] = value; return Task.CompletedTask; }
+    }
+}

@@ -159,3 +159,8 @@ Any new practice workflow change must be made through the field-inventory practi
 
 - Any behavior change to normalization, request, move, cancel, approve, or reject behavior must update this contract in the same change set.
 - UI help text and workflow documentation must stay aligned with this contract.
+# Historical practice signup
+
+`#practice-signup` is separate from the immediate/commissioner-reviewed practice request workflow above. Coaches submit exactly 2–3 distinct ranked historical field/date/time options for their assigned team and division. They can reorder, replace and remove options before saving; saves persist for reload and commissioners can view team priorities. Historical imported availability and source/as-of are informational only; signup never reserves space, normalizes slots, or changes current request/booking policy.
+
+Commissioners can explicitly assign an option ranked by a team and remove that assignment. Shared or overlapping field/date/time options cannot be assigned to different teams; conflicts are shown before assignment. These historical assignments never mutate current `GameSwapSlots`.

@@ -29,6 +29,7 @@ Use these alongside this API contract for workflow-critical behavior:
 - Signed-in users with no memberships may retain a requested league for the access workflow; it is not authorization. Accessible `leagueId` deep links take precedence over stored/home selections. Unscoped identity, league discovery, and `/accessrequests/mine` requests do not carry an implicit selected league.
 - Sign-in links preserve the current path, query and hash so invite and coach onboarding deep links survive authentication.
 - Coaches can reach `#practice` and `#coach-setup` from primary navigation as well as shared links; these are league-member workflows, not public surfaces.
+- Coaches and commissioners can reach `#practice-signup` and `#draft` from primary navigation. Both are authenticated, header-scoped league workflows.
 - Header-scoped private APIs must not accept route or query `leagueId` fallbacks. If a route contains a league id and it differs from `x-league-id`, reject the request.
 - Deferred public designs use `publicSlug`, not `x-league-id`; they do not change the current private calendar boundary.
 
@@ -37,6 +38,10 @@ Use these alongside this API contract for workflow-critical behavior:
 - Membership coach assignment uses nested `team: { division, teamId }`.
 - Fields use `FieldName`; `displayName` is the UI-facing composite label when present.
 - Practice portal one-off enablement is division-scoped.
+- Practice signup stores ranked historical preferences separately from current practice bookings; it never reserves a slot.
+- Drafts are season/division scoped. Commissioners configure teams and explicit order and import only `playerId,name,rank`; coaches have private ranked priorities and can pick only for their assigned team on its turn.
+- Draft commissioners can pause/resume and explicitly skip a missed turn; skipped turns remain visible with commissioner attribution and never select a player. Team roster CSV export is commissioner or own-team coach scoped.
+- Practice assignment is commissioner-only and explicit; shared/overlapping historical options are conflicted and never mutate current `GameSwapSlots`.
 - If public surfaces are later approved, their DTOs must use an allow-list projection only. Never return private table entities directly from public JSON.
 
 ### Roles (locked)

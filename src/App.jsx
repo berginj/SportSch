@@ -28,8 +28,10 @@ const NotificationSettingsPage = lazy(() => import("./pages/NotificationSettings
 const NotificationCenterPage = lazy(() => import("./pages/NotificationCenterPage"));
 const KeyboardShortcutsModal = lazy(() => import("./components/KeyboardShortcutsModal"));
 const UmpireDashboard = lazy(() => import("./pages/UmpireDashboard"));
+const PracticeSignupPage = lazy(() => import("./pages/PracticeSignupPage"));
+const DraftPage = lazy(() => import("./pages/DraftPage"));
 
-const VALID_TABS = new Set(["home", "calendar", "offers", "manage", "admin", "debug", "practice", "coach-setup", "settings", "notifications", "umpire"]);
+const VALID_TABS = new Set(["home", "calendar", "offers", "manage", "admin", "debug", "practice", "practice-signup", "draft", "coach-setup", "settings", "notifications", "umpire"]);
 
 function readInviteFromUrl() {
   if (typeof window === "undefined") return null;
@@ -302,6 +304,12 @@ export default function App() {
           )}
           {effectiveTab === "practice" && (
             <PracticePortalPage me={me} leagueId={leagueId} />
+          )}
+          {effectiveTab === "practice-signup" && (
+            <PracticeSignupPage me={me} leagueId={leagueId} />
+          )}
+          {effectiveTab === "draft" && (
+            <DraftPage me={me} leagueId={leagueId} />
           )}
           {effectiveTab === "coach-setup" && (
             <CoachOnboardingPage me={me} leagueId={leagueId} setTab={setTab} />

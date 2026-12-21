@@ -367,6 +367,7 @@ export default function PracticePortalPage({ me, leagueId }) {
       <div className="callout">
         Choose league-provided practice inventory below or <a href="#calendar">request practice from the calendar</a>.
         Approval follows the league policy shown for each available time.
+        {" "}<a href="#practice-signup">Rank 2–3 historical practice preferences</a> separately; preferences do not reserve space.
       </div>
 
       {movingRequest ? (

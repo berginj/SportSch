@@ -1,0 +1,106 @@
+using System.Text.Json;
+using Azure;
+using Azure.Data.Tables;
+using GameSwap.Functions.Models;
+using GameSwap.Functions.Storage;
+
+namespace GameSwap.Functions.Repositories;
+
+public interface IDraftRepository
+{
+    Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division);
+    Task<bool> SaveAsync(string league, string season, string division, DraftBoardState state, string? etag);
+    Task<List<DraftPlayer>> PlayersAsync(string league, string importId);
+    Task ImportPlayersAsync(string league, string importId, List<DraftPlayer> players);
+    Task DeleteImportAsync(string league, string importId);
+    Task<List<string>> PrioritiesAsync(string league, string season, string division, string user);
+    Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> priorities);
+}
+
+public sealed class DraftRepository(TableServiceClient tables) : IDraftRepository
+{
+    public async Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftBoards);
+        try
+        {
+            var row = (await table.GetEntityAsync<TableEntity>(Constants.Pk.DraftBoards(league, season, division), "board")).Value;
+            return (JsonSerializer.Deserialize<DraftBoardState>(row.GetString("Data")!)!, row.ETag.ToString());
+        }
+        catch (RequestFailedException e) when (e.Status == 404)
+        {
+            return (new DraftBoardState { Season = season, Division = division }, null);
+        }
+    }
+
+    public async Task<bool> SaveAsync(string league, string season, string division, DraftBoardState state, string? etag)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftBoards);
+        var row = new TableEntity(Constants.Pk.DraftBoards(league, season, division), "board") { ["Data"] = JsonSerializer.Serialize(state) };
+        try
+        {
+            if (etag is null) await table.AddEntityAsync(row);
+            else await table.UpdateEntityAsync(row, new ETag(etag), TableUpdateMode.Replace);
+            return true;
+        }
+        catch (RequestFailedException e) when (e.Status == 409 || e.Status == 412) { return false; }
+    }
+
+    public async Task<List<DraftPlayer>> PlayersAsync(string league, string importId)
+    {
+        if (string.IsNullOrWhiteSpace(importId)) return [];
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPlayers);
+        var result = new List<DraftPlayer>();
+        await foreach (var row in table.QueryAsync<TableEntity>(filter: ODataFilterBuilder.PartitionKeyExact(Constants.Pk.DraftPlayers(league, importId))))
+            result.Add(JsonSerializer.Deserialize<DraftPlayer>(row.GetString("Data")!)!);
+        return result;
+    }
+
+    public async Task ImportPlayersAsync(string league, string importId, List<DraftPlayer> players)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPlayers);
+        foreach (var group in players.Chunk(50))
+        {
+            var operations = group.Select(player => new TableTransactionAction(TableTransactionActionType.Add,
+                new TableEntity(Constants.Pk.DraftPlayers(league, importId), Key(player.PlayerId)) { ["Data"] = JsonSerializer.Serialize(player) }));
+            await table.SubmitTransactionAsync(operations);
+        }
+    }
+
+    public async Task<List<string>> PrioritiesAsync(string league, string season, string division, string user)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPriorities);
+        try
+        {
+            var row = (await table.GetEntityAsync<TableEntity>(Constants.Pk.DraftPriorities(league, season, division, user), "rank")).Value;
+            var values = new List<string>();
+            foreach (var key in row.Keys.Where(k => k.StartsWith("Data", StringComparison.Ordinal)).OrderBy(k => k == "Data" ? 0 : int.Parse(k[4..])))
+                values.AddRange(JsonSerializer.Deserialize<List<string>>(row.GetString(key)!)!);
+            return values;
+        }
+        catch (RequestFailedException e) when (e.Status == 404) { return []; }
+    }
+
+    public async Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> priorities)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPriorities);
+        var row = new TableEntity(Constants.Pk.DraftPriorities(league, season, division, user), "rank");
+        var index = 0;
+        foreach (var group in priorities.Chunk(200))
+            row[index++ == 0 ? "Data" : $"Data{index - 1}"] = JsonSerializer.Serialize(group);
+        if (index == 0) row["Data"] = "[]";
+        await table.UpsertEntityAsync(row, TableUpdateMode.Replace);
+    }
+
+    public async Task DeleteImportAsync(string league, string importId)
+    {
+        if (string.IsNullOrWhiteSpace(importId)) return;
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPlayers);
+        var rows = new List<TableEntity>();
+        await foreach (var row in table.QueryAsync<TableEntity>(filter: ODataFilterBuilder.PartitionKeyExact(Constants.Pk.DraftPlayers(league, importId)))) rows.Add(row);
+        foreach (var group in rows.Chunk(50))
+            await table.SubmitTransactionAsync(group.Select(row => new TableTransactionAction(TableTransactionActionType.Delete, row)));
+    }
+
+    public static string Key(string value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value.ToUpperInvariant())));
+}

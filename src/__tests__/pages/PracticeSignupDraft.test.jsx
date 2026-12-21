@@ -1,0 +1,92 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import PracticeSignupPage from "../../pages/PracticeSignupPage";
+import DraftPage from "../../pages/DraftPage";
+import * as api from "../../lib/api";
+
+vi.mock("../../lib/api", () => ({ apiFetch: vi.fn() }));
+
+const me = { memberships: [{ leagueId: "league", role: "Coach", team: { division: "D", teamId: "A" } }] };
+const options = [
+  { id: "1", fieldName: "Field One", date: "2026-04-01", startTime: "09:00", endTime: "10:30" },
+  { id: "2", fieldName: "Field Two", date: "2026-04-02", startTime: "09:00", endTime: "10:30" },
+  { id: "3", fieldName: "Field Three", date: "2026-04-03", startTime: "09:00", endTime: "10:30" },
+  { id: "4", fieldName: "Field Four", date: "2026-04-04", startTime: "09:00", endTime: "10:30" },
+];
+const signup = { seasonLabel: "Spring 2026", seasons: ["Spring 2026"], division: "D", teamId: "A", source: "county.xlsx", asOf: "2026-04-01", options, optionIds: [], teams: [] };
+const draft = { season: "Spring", division: "D", status: "active", teams: [{ teamId: "A", name: "Team A" }, { teamId: "B", name: "Team B" }], availableTeams: [], players: [{ playerId: "1", name: "One", rank: 1 }, { playerId: "2", name: "Two", rank: 2 }], picks: [], priorities: [], rounds: 1, current: { overall: 1, round: 1, pickInRound: 1, teamId: "A" }, next: { overall: 2, round: 1, pickInRound: 2, teamId: "B" }, coachTeamId: "A", canManage: false };
+
+beforeEach(() => { api.apiFetch.mockReset(); });
+
+describe("practice signup and draft", () => {
+  it("ranks 2–3 distinct options, reorders and saves persisted order", async () => {
+    let saved = [];
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (opts?.method === "PUT") { saved = JSON.parse(opts.body).optionIds; return Promise.resolve({ ...signup, optionIds: saved }); }
+      return Promise.resolve({ ...signup, optionIds: saved });
+    });
+    const { unmount } = render(<PracticeSignupPage leagueId="league" me={me} />);
+    await screen.findByText("Field One");
+    const save = screen.getByRole("button", { name: "Save ranked preferences" });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Move option 2 up" }));
+    fireEvent.click(save);
+    await waitFor(() => expect(saved).toEqual(["2", "1"]));
+    expect(screen.getByText(/No space has been reserved/)).toBeInTheDocument();
+    unmount();
+    render(<PracticeSignupPage leagueId="league" me={me} />);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /Remove option/ })).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: /Remove option/ })[0].parentElement).toHaveTextContent("Field Two");
+  });
+
+  it("shows clear empty/import errors and admin priority visibility", async () => {
+    api.apiFetch.mockResolvedValue({ ...signup, options: [], teams: [{ division: "D", teamId: "A", teamName: "Team A", optionIds: ["1", "2"] }] });
+    render(<PracticeSignupPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "LeagueAdmin" }] }} />);
+    expect(await screen.findByText(/No historical availability/)).toBeInTheDocument();
+    expect(screen.getByText(/Field Inventory Import/)).toBeInTheDocument();
+    expect(screen.getByText("Team A (D)")).toBeInTheDocument();
+  });
+
+  it("shows current and next team, and sends expected pick and private priority", async () => {
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (opts?.method === "POST") return Promise.resolve({ ...draft, picks: [{ overall: 1, round: 1, teamId: "A", playerId: "1" }], current: draft.next });
+      return Promise.resolve(draft);
+    });
+    render(<DraftPage leagueId="league" me={me} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    expect(await screen.findByText(/Round 1, pick 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Next:/).parentElement).toHaveTextContent("Team B");
+    fireEvent.click(screen.getAllByRole("button", { name: "Prioritize" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: ["1"] }) })));
+    fireEvent.click(screen.getAllByRole("button", { name: "Pick" })[0]);
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/picks"), expect.objectContaining({ body: JSON.stringify({ playerId: "1", expectedPick: 1 }) })));
+  });
+
+  it("shows commissioner controls and explicit practice conflicts/assignments", async () => {
+    api.apiFetch.mockImplementation((path) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (path.includes("/draft/control")) return Promise.resolve({ ...draft, status: "paused" });
+      if (path.includes("/practice-signup/assignments")) return Promise.resolve({ ...signup, assignments: [{ optionId: "1", teamId: "A" }] });
+      if (path.includes("/draft")) return Promise.resolve(draft);
+      return Promise.resolve({ ...signup, teams: [{ division: "D", teamId: "A", teamName: "Team A", optionIds: ["1"] }], conflicts: [{ optionId: "1", teamIds: ["D|A", "D|B"] }], assignments: [] });
+    });
+    const admin = { memberships: [{ leagueId: "league", role: "LeagueAdmin" }] };
+    const { unmount } = render(<PracticeSignupPage leagueId="league" me={admin} />);
+    expect(await screen.findByText(/Conflict:/)).toHaveTextContent("D|A, D|B");
+    fireEvent.click(screen.getByRole("button", { name: "Assign to Team A" }));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/practice-signup/assignments"), expect.objectContaining({ body: JSON.stringify({ teamId: "A", division: "D", optionId: "1", remove: false }) })));
+    unmount();
+    render(<DraftPage leagueId="league" me={admin} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    await screen.findByRole("option", { name: "Division D" });
+    fireEvent.change(screen.getByLabelText("Division"), { target: { value: "D" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Pause draft" }));
+    expect(await screen.findByRole("button", { name: "Resume draft" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip missed turn" })).toBeInTheDocument();
+  });
+});

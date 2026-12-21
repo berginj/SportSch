@@ -251,6 +251,7 @@ export default function ManagePage({ leagueId, me, setLeagueId, tableView }) {
           <div className="card__header">
             <div className="h2">Practice Space Admin</div>
             <div className="subtle">Review imported field space, align canonical mappings, and manage coach practice requests.</div>
+            <a href="#practice-signup">Review historical practice signup priorities</a>{" · "}<a href="#draft">Manage player drafts</a>
           </div>
           <div className="card__body">
             <Suspense fallback={sectionFallback}>

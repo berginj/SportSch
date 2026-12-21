@@ -29,6 +29,33 @@ This document describes the normalized practice-space workflow now used by the a
 - `Coach Onboarding`
   - hands coaches off to the Practice Portal
   - shows current normalized practice request status
+- `Practice signup` (`#practice-signup`)
+  - coaches choose exactly 2–3 distinct historical options in priority order; saved preferences can be reordered, replaced or removed
+  - commissioners see team priorities for the selected historical season
+  - the existing `Manage -> Field Inventory Import` is the actual ingest surface; upload the county `.xlsx`, select/preview tabs, map fields, stage and explicitly commit for a historical season. The bundled `docs/2026 AGSA Spring Field Grid (1).xlsx` is an example only, not a league dataset.
+  - source and import date are shown; historical options are not guarantees of current availability and never mutate `GameSwapSlots` or practice requests
+- `Draft` (`#draft`)
+  - commissioner selects season/division, participating teams, explicit first-round order and rounds, then imports CSV or Excel roster (`playerId,name,rank`; rank optional) and starts the draft
+  - roster import is validated before publication; duplicate IDs, missing names/IDs and invalid ranks report rows and do not replace the previous roster
+  - snake order alternates rounds (A B C / C B A); coaches can select only on their own team's turn and duplicate/stale picks are rejected using Azure ETags
+  - coaches can privately prioritize players; shared roster ranks are optional and do not determine team order
+  - only minimum player fields are persisted; no raw roster or youth/parent contact details
+
+## Signup and Draft API / Storage
+
+- `GET/PUT /api/practice-signup?season=<label>` returns/saves `{ optionIds }`; coaches must have an assigned division/team. Admins can read team priorities but cannot save another team's choice. Success uses `{ data: ... }`.
+- `GET/PUT /api/draft?season=<label>&division=<code>` reads/configures `{ teamIds, rounds }`; `POST /api/draft/roster` imports multipart field `file`; `POST /api/draft/start` starts; `POST /api/draft/picks` takes `{ playerId, expectedPick }`; `PUT /api/draft/priorities` takes `{ playerIds }`. All require `x-league-id`.
+- `GameSwapPracticePreferences`: PK `PRACPREF|{leagueId}|{seasonHash}`, RK hash of division/team; JSON preference.
+- `GameSwapDraftBoards`: PK `DRAFT|{leagueId}|{seasonHash}|{division}`, RK `board`; single ETag-protected JSON board with order/picks (max 150 picks).
+- `GameSwapDraftPlayers`: PK `DRAFTPLAYER|{leagueId}|{importId}`, RK hash of player ID; validated roster published via board pointer. `GameSwapDraftPriorities`: PK `DRAFTPRIORITY|{leagueId}|{seasonHash}|{division}|{userId}`, RK `rank`.
+
+## Pilot operations and assignment policy
+
+- `POST /api/draft/control` accepts `{ action: "pause"|"resume"|"skip", expectedPick }`; skip requires the current pick and records the commissioner, visible `skipped` state and time without auto-picking. Pause blocks picks until resume. `GET /api/draft/export?season=...&division=...&teamId=...` returns `{ data: { csv } }`; commissioners may export any participating team, coaches only their own.
+- `POST /api/practice-signup/assignments?season=...` accepts `{ teamId, division, optionId, remove? }` (commissioner only). The team must have ranked the option. The server rejects duplicate or overlapping field/date/time assignments across teams; commissioner removal is explicit. The assignment row is stored under `GameSwapPracticePreferences` RK `assignments` and never mutates `GameSwapSlots`.
+- Commissioners see preference conflicts for shared/overlapping historical options; coaches see only their own historical assignments. No automatic allocation policy exists.
+- Deployment/rollback: GitHub Actions workflow `Azure Static Web Apps CI/CD` deploys `main`; inspect its run and health URL before pilot. If a deployed revision regresses, revert the feature commit in an isolated worktree and fast-forward `main`; redeploy and recheck the application, API and table access. Table names/data are additive; do not delete them as rollback. Restore league data only from an authorized backup through the existing league-backup workflow; do not run restore without explicit authorization.
+- Live sign-in/email and Azure monitoring alerts require an authenticated operator session. The Azure CLI token was expired due to inactivity; no authentication or production mutation was attempted. Verify GitHub Actions, production health, sign-in and SendGrid delivery independently before declaring a real pilot. The bundled county workbook and sample roster are examples only.
 
 ## Normalization Model
 

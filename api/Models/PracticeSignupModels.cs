@@ -1,0 +1,31 @@
+namespace GameSwap.Functions.Models;
+
+public record PracticePreferenceOption(string Id, string FieldId, string FieldName, string Date, string StartTime, string EndTime, string Division);
+public record PracticePreference(string TeamId, string TeamName, string Division, List<string> OptionIds, DateTimeOffset UpdatedAt);
+public record PracticePreferenceSave(List<string>? OptionIds);
+public record PracticePreferenceView(string SeasonLabel, List<string> Seasons, string Division, string TeamId, string? Source, DateTimeOffset? AsOf, List<PracticePreferenceOption> Options, List<string> OptionIds, List<PracticePreference> Teams, List<PracticeConflict> Conflicts, List<PracticeAssignment> Assignments);
+public record PracticeConflict(string OptionId, List<string> TeamIds);
+public record PracticeAssignment(string OptionId, string TeamId, string Division, string AssignedBy, DateTimeOffset AssignedAt);
+public record PracticeAssignmentRequest(string? TeamId, string? Division, string? OptionId, bool Remove = false);
+public record DraftPlayer(string PlayerId, string Name, int? Rank);
+public record DraftTeam(string TeamId, string Name);
+public record DraftPick(int Overall, int Round, int PickInRound, string TeamId, string? PlayerId, DateTimeOffset PickedAt, bool Skipped = false, string? Actor = null);
+public record DraftSetup(List<string>? TeamIds, int? Rounds);
+public record DraftPickRequest(string? PlayerId, int? ExpectedPick);
+public record DraftControlRequest(string? Action, int? ExpectedPick);
+public record DraftPriorityRequest(List<string>? PlayerIds);
+public record DraftTurn(int Overall, int Round, int PickInRound, string TeamId);
+public record DraftView(string Season, string Division, string Status, List<DraftTeam> Teams, List<DraftTeam> AvailableTeams, List<DraftPlayer> Players, List<DraftPick> Picks, List<string> Priorities, int Rounds, DraftTurn? Current, DraftTurn? Next, string? CoachTeamId, bool CanManage);
+public record ImportRowError(int Row, string Message);
+public record DraftImportResult(int Imported, List<ImportRowError> Errors);
+
+public class DraftBoardState
+{
+    public string Season { get; set; } = "";
+    public string Division { get; set; } = "";
+    public string Status { get; set; } = "setup";
+    public List<string> TeamIds { get; set; } = [];
+    public List<DraftPick> Picks { get; set; } = [];
+    public string RosterImportId { get; set; } = "";
+    public int Rounds { get; set; } = 1;
+}
