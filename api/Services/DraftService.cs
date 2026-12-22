@@ -32,9 +32,9 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
         (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         var available = await Teams(context.LeagueId, division);
         var players = (await repository.PlayersAsync(context.LeagueId, state.RosterImportId)).OrderBy(x => x.Rank ?? int.MaxValue).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.PlayerId, StringComparer.OrdinalIgnoreCase).ToList();
-        var priorities = actor.Coach ? await repository.PrioritiesAsync(context.LeagueId, Scope(season), Scope(division), user) : [];
+        var preferences = actor.Coach ? await repository.CoachPreferencesAsync(context.LeagueId, Scope(season), Scope(division), user) : new DraftCoachPreferences([], [], []);
         var remaining = state.Status == "paused" ? (int?)Math.Ceiling((state.RemainingMilliseconds ?? state.TurnSeconds * 1000L) / 1000d) : state.Status == "active" && state.TurnDeadline.HasValue ? Math.Max(0, (int)Math.Ceiling((state.TurnDeadline.Value - Now).TotalSeconds)) : null;
-        return new(season, division, state.Status, state.TeamIds.Select(id => available.FirstOrDefault(t => t.TeamId.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? new DraftTeam(id, id)).ToList(), available, players, state.Picks, priorities, state.Rounds, state.Status == "completed" ? null : Turn(state, state.Picks.Count), state.Status == "completed" ? null : Turn(state, state.Picks.Count + 1), actor.Team, actor.Admin, state.TurnStartedAt, state.TurnDeadline, remaining, state.TurnSeconds, Now);
+        return new(season, division, state.Status, state.TeamIds.Select(id => available.FirstOrDefault(t => t.TeamId.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? new DraftTeam(id, id)).ToList(), available, players, state.Picks, preferences.PlayerIds, state.Rounds, state.Status == "completed" ? null : Turn(state, state.Picks.Count), state.Status == "completed" ? null : Turn(state, state.Picks.Count + 1), actor.Team, actor.Admin, state.TurnStartedAt, state.TurnDeadline, remaining, state.TurnSeconds, Now, preferences.Schools, preferences.Positions);
     }
 
     public async Task<DraftView> ConfigureAsync(string season, string division, DraftSetup request, string user, CorrelationContext context)
@@ -138,11 +138,23 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
         if (state.TeamIds.Count > 0 && !state.TeamIds.Any(id => id.Equals(actor.Team, StringComparison.OrdinalIgnoreCase)))
             throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "This team is not participating in the draft.");
         var players = await repository.PlayersAsync(context.LeagueId, state.RosterImportId);
-        var ids = request.PlayerIds ?? [];
+        var current = await repository.CoachPreferencesAsync(context.LeagueId, Scope(season), Scope(division), user);
+        var ids = request.PlayerIds ?? current.PlayerIds;
         if (ids.Count > 1000 || ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ids.Count || ids.Any(id => !players.Any(p => p.PlayerId.Equals(id, StringComparison.OrdinalIgnoreCase))))
             throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "Priorities must be distinct players from this roster.");
-        await repository.SavePrioritiesAsync(context.LeagueId, Scope(season), Scope(division), user, ids);
+        var schools = request.Schools is null ? current.Schools : ValidatePreferences(request.Schools, players.Select(p => p.School), "schools");
+        var positions = request.Positions is null ? current.Positions : ValidatePreferences(request.Positions, players.Select(p => p.Position), "positions");
+        await repository.SaveCoachPreferencesAsync(context.LeagueId, Scope(season), Scope(division), user, new(ids, schools, positions));
         return await GetAsync(season, division, user, context);
+    }
+
+    private static List<string> ValidatePreferences(List<string> values, IEnumerable<string?> choices, string label)
+    {
+        var available = choices.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var trimmed = values.Select(x => x?.Trim() ?? "").ToList();
+        if (trimmed.Count > 100 || trimmed.Any(string.IsNullOrWhiteSpace) || trimmed.Distinct(StringComparer.OrdinalIgnoreCase).Count() != trimmed.Count || trimmed.Any(x => !available.Contains(x, StringComparer.OrdinalIgnoreCase)))
+            throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, $"Preferred {label} must be distinct values from this roster (max 100).");
+        return trimmed.Select(x => available.First(y => y.Equals(x, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
     public async Task<DraftView> ControlAsync(string season, string division, DraftControlRequest request, string user, CorrelationContext context)
@@ -186,11 +198,11 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
         var (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         if (!state.TeamIds.Any(id => id.Equals(teamId, StringComparison.OrdinalIgnoreCase))) throw new ApiGuards.HttpError(404, ErrorCodes.TEAM_NOT_FOUND, "Team is not participating in this draft.");
         var players = (await repository.PlayersAsync(context.LeagueId, state.RosterImportId)).ToDictionary(p => p.PlayerId, StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("teamId,overall,round,playerId,name,source,reason,pickedAt\n");
+        var csv = new StringBuilder("teamId,overall,round,playerId,name,school,position,source,reason,pickedAt\n");
         foreach (var pick in state.Picks.Where(p => !p.Skipped && p.TeamId.Equals(teamId, StringComparison.OrdinalIgnoreCase) && p.PlayerId is not null).OrderBy(p => p.Overall))
         {
             var player = players.GetValueOrDefault(pick.PlayerId!);
-            csv.AppendLine($"{Csv(teamId)},{pick.Overall},{pick.Round},{Csv(pick.PlayerId!)},{Csv(player?.Name ?? "")},{Csv(pick.Source)},{Csv(pick.Reason ?? "")},{Csv(pick.PickedAt.ToString("O"))}");
+            csv.AppendLine($"{Csv(teamId)},{pick.Overall},{pick.Round},{Csv(pick.PlayerId!)},{Csv(player?.Name ?? "")},{Csv(player?.School ?? "")},{Csv(player?.Position ?? "")},{Csv(pick.Source)},{Csv(pick.Reason ?? "")},{Csv(pick.PickedAt.ToString("O"))}");
         }
         return csv.ToString();
     }
@@ -248,18 +260,36 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
         var picked = state.Picks.Where(p => p.PlayerId is not null).Select(p => p.PlayerId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var available = players.Where(p => !picked.Contains(p.PlayerId)).ToList();
         var users = await repository.PriorityUsersAsync(league, Scope(season), Scope(division));
-        var priorities = new List<string>();
+        var preferences = new DraftCoachPreferences([], [], []);
         foreach (var user in users)
         {
             var member = await memberships.GetMembershipAsync(user, league);
             if (member is null || (member.GetString("Role") ?? "") != Constants.Roles.Coach || !(member.GetString("Division") ?? "").Equals(division, StringComparison.OrdinalIgnoreCase) || !(member.GetString("TeamId") ?? "").Equals(team, StringComparison.OrdinalIgnoreCase)) continue;
-            var list = await repository.PrioritiesAsync(league, Scope(season), Scope(division), user);
-            if (list.Count > 0) { priorities = list; break; }
+            var value = await repository.CoachPreferencesAsync(league, Scope(season), Scope(division), user);
+            if (value.PlayerIds.Count + value.Schools.Count + value.Positions.Count > 0) { preferences = value; break; }
         }
-        var preferred = priorities.Select(id => available.FirstOrDefault(p => p.PlayerId.Equals(id, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(p => p is not null);
+        var preferred = preferences.PlayerIds.Select(id => available.FirstOrDefault(p => p.PlayerId.Equals(id, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(p => p is not null);
         if (preferred is not null) return (preferred, "coach-priority");
-        var fallback = available.OrderBy(p => p.Rank ?? int.MaxValue).ThenBy(p => p.PlayerId, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-        return (fallback, fallback?.Rank is not null ? "roster-rank" : "roster-order");
+        var ranked = available.OrderBy(p => p.Rank ?? int.MaxValue).ThenBy(p => p.PlayerId, StringComparer.OrdinalIgnoreCase);
+        bool School(DraftPlayer p) => preferences.Schools.Contains(p.School?.Trim() ?? "", StringComparer.OrdinalIgnoreCase);
+        bool Position(DraftPlayer p) => preferences.Positions.Contains(p.Position?.Trim() ?? "", StringComparer.OrdinalIgnoreCase);
+        if (preferences.Schools.Count > 0 && preferences.Positions.Count > 0)
+        {
+            var both = ranked.FirstOrDefault(p => School(p) && Position(p));
+            if (both is not null) return (both, "school-position");
+        }
+        if (preferences.Positions.Count > 0)
+        {
+            var position = ranked.FirstOrDefault(Position);
+            if (position is not null) return (position, "position");
+        }
+        if (preferences.Schools.Count > 0)
+        {
+            var school = ranked.FirstOrDefault(School);
+            if (school is not null) return (school, "school");
+        }
+        var fallback = ranked.FirstOrDefault();
+        return (fallback, "roster-rank");
     }
 
     private async Task Change(string league, string season, string division, Action<DraftBoardState> apply, Func<DraftBoardState, Task>? validate = null)
@@ -330,6 +360,7 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
             var name = CsvMini.Get(row, headers, "name").Trim();
             var rank = CsvMini.Get(row, headers, "rank").Trim();
             if (id == "" || id.Length > 64 || name == "" || name.Length > 100) errors.Add(new(i + 1, "playerId (max 64) and name (max 100) are required."));
+            if (CsvMini.Get(row, headers, "school").Trim().Length > 100 || CsvMini.Get(row, headers, "position").Trim().Length > 100) errors.Add(new(i + 1, "School and position must each be at most 100 characters."));
             if (id != "" && !seen.Add(id)) errors.Add(new(i + 1, $"Duplicate playerId: {id}."));
             if (rank != "" && (!int.TryParse(rank, out var value) || value < 1 || value > 1000)) errors.Add(new(i + 1, "Rank must be a number from 1 to 1000."));
             count++;
@@ -342,8 +373,10 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
     {
         var headers = CsvMini.HeaderIndex(rows[0]);
         return rows.Skip(1).Where(r => !CsvMini.IsBlankRow(r)).Select(r => new DraftPlayer(CsvMini.Get(r, headers, "playerId").Trim(), CsvMini.Get(r, headers, "name").Trim(),
-            int.TryParse(CsvMini.Get(r, headers, "rank"), out var rank) ? rank : null)).ToList();
+            int.TryParse(CsvMini.Get(r, headers, "rank"), out var rank) ? rank : null, Optional(CsvMini.Get(r, headers, "school")), Optional(CsvMini.Get(r, headers, "position")))).ToList();
     }
+
+    private static string? Optional(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static List<string[]> ReadRows(string fileName, byte[] content)
     {

@@ -1,4 +1,4 @@
-playerId,name,rank
-P001,Example Player One,1
-P002,Example Player Two,2
-P003,Example Player Three,3
+playerId,name,rank,school,position
+P001,Example Player One,1,Example School A,Pitcher
+P002,Example Player Two,2,Example School B,Catcher
+P003,Example Player Three,3,Example School A,Infield

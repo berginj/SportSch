@@ -167,12 +167,14 @@ public class PracticeSignupDraftTests
         {
             Write(archive, "xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Roster\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
             Write(archive, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
-            Write(archive, "xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>playerId</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>name</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>P1</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t>Player One</t></is></c></row></sheetData></worksheet>");
+            Write(archive, "xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>playerId</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>name</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>school</t></is></c><c r=\"D1\" t=\"inlineStr\"><is><t>position</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>P1</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t>Player One</t></is></c><c r=\"C2\" t=\"inlineStr\"><is><t>West</t></is></c><c r=\"D2\" t=\"inlineStr\"><is><t>Pitcher</t></is></c></row></sheetData></worksheet>");
         }
         var result = await Draft().ImportAsync("Spring", "D", "roster.xlsx", stream.ToArray(), "admin", context);
         Assert.Equal(1, result.Imported);
         Assert.Empty(result.Errors);
         Assert.Equal("Player One", draft.Players.Single().Name);
+        Assert.Equal("West", draft.Players.Single().School);
+        Assert.Equal("Pitcher", draft.Players.Single().Position);
     }
 
     [Fact]
@@ -249,7 +251,7 @@ public class PracticeSignupDraftTests
         Assert.Equal(new[] { "A", "B", "C", "C", "B", "A" }, end.Picks.Select(p => p.TeamId));
         Assert.Equal(new[] { "1", "2", "3", "4", "5", "6" }, end.Picks.Select(p => p.PlayerId));
         for (var i = 0; i < end.Picks.Count; i++) Assert.Equal(start.TurnDeadline!.Value.AddSeconds(i * 120), end.Picks[i].PickedAt);
-        Assert.All(end.Picks, p => { Assert.Equal("timeout", p.Source); Assert.Equal("roster-order", p.Reason); });
+        Assert.All(end.Picks, p => { Assert.Equal("timeout", p.Source); Assert.Equal("roster-rank", p.Reason); });
         Assert.Equal(6, (await service.GetAsync("Spring", "D", "admin", context)).Picks.Count);
     }
 
@@ -324,6 +326,74 @@ public class PracticeSignupDraftTests
         Assert.Equal("1", end.Picks[1].PlayerId);
     }
 
+    [Theory]
+    [InlineData("priority", "9", "coach-priority")]
+    [InlineData("both", "4", "school-position")]
+    [InlineData("position", "3", "position")]
+    [InlineData("school", "2", "school")]
+    [InlineData("roster", "1", "roster-rank")]
+    [InlineData("none", "1", "roster-rank")]
+    public async Task TimeoutUsesEveryPreferenceTierAndPrivateSelections(string tier, string expected, string reason)
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 1), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank,school,position\n1,One,1,Other,Other\n2,Two,2,West,Other\n3,Three,3,Other,Pitcher\n4,Four,4,West,Pitcher\n5,Five,5,East,Catcher\n6,Six,4,West,Pitcher\n7,Seven,7,West,Pitcher\n8,Eight,,West,Pitcher\n9,Nine,,Other,Other"), "admin", context);
+        var playerIds = tier == "priority" ? new List<string> { "9" } : [];
+        var schools = tier is "both" or "school" or "priority" ? new List<string> { " West " } : tier == "position" ? new List<string> { "East" } : [];
+        var positions = tier is "both" or "position" or "priority" ? new List<string> { " PITCHER " } : [];
+        await service.PrioritiesAsync("Spring", "D", new(playerIds, schools, positions), "a", context);
+        Assert.Empty((await service.GetAsync("Spring", "D", "b", context)).PreferredSchools);
+        Assert.Empty((await service.GetAsync("Spring", "D", "admin", context)).PreferredPositions);
+        var own = await service.GetAsync("Spring", "D", "a", context);
+        Assert.Equal(schools.Select(x => x.Trim()).ToList(), own.PreferredSchools);
+        Assert.Equal(positions.Select(x => x.Trim().Equals("PITCHER") ? "Pitcher" : x.Trim()).ToList(), own.PreferredPositions);
+        await service.StartAsync("Spring", "D", "admin", context);
+        clock.Advance(120);
+        var board = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal(expected, board.Picks.Single().PlayerId);
+        Assert.Equal(reason, board.Picks.Single().Reason);
+        Assert.Contains(reason, await service.ExportAsync("Spring", "D", "A", "a", context));
+    }
+
+    [Fact]
+    public async Task ExhaustedPriorityFallsThroughToSchoolAndPositionAndRosterTiesUseOrdinalId()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 2), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank,school,position\n9,Nine,,Other,Other\n1,One,1,Other,Other\n2,Two,2,West,Pitcher\n3,Three,2,West,Pitcher\n4,Four,3,West,Pitcher"), "admin", context);
+        await service.PrioritiesAsync("Spring", "D", new(["9"], ["West"], ["Pitcher"]), "a", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        await service.PickAsync("Spring", "D", new("9", 1), "a", context);
+        await service.PickAsync("Spring", "D", new("1", 2), "b", context);
+        await service.PickAsync("Spring", "D", new("4", 3), "b", context);
+        clock.Advance(120);
+        var pick = (await service.GetAsync("Spring", "D", "admin", context)).Picks[3];
+        Assert.Equal("2", pick.PlayerId);
+        Assert.Equal("school-position", pick.Reason);
+    }
+
+    [Fact]
+    public async Task OptionalMetadataImportsAndInvalidPrivatePreferencesAreRejected()
+    {
+        var service = Draft();
+        var invalid = await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank,school,position\n1,One,1,School," + new string('x', 101)), "admin", context);
+        Assert.Contains(invalid.Errors, e => e.Row == 2);
+        var result = await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank,school,position\n1,One,1, School , Pitcher \n2,Two,2,,\n3,Three,3,School,Catcher"), "admin", context);
+        Assert.Equal(3, result.Imported);
+        Assert.Equal("School", draft.Players[0].School);
+        Assert.Equal("Pitcher", draft.Players[0].Position);
+        Assert.Null(draft.Players[1].School);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PrioritiesAsync("Spring", "D", new([], ["Unknown"], []), "a", context));
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PrioritiesAsync("Spring", "D", new([], [], ["Pitcher", " pitcher "]), "a", context));
+        await service.PrioritiesAsync("Spring", "D", new([], [" School "], [" Pitcher "]), "a", context);
+        var saved = await service.PrioritiesAsync("Spring", "D", new(["1"]), "a", context);
+        Assert.Equal(["School"], saved.PreferredSchools);
+        Assert.Equal(["Pitcher"], saved.PreferredPositions);
+        Assert.Equal(["1"], saved.Priorities);
+    }
+
     [Fact]
     public async Task PracticeConflictsAreVisibleAndAssignmentsAreExplicitAndExclusive()
     {
@@ -383,6 +453,7 @@ public class PracticeSignupDraftTests
         public List<DraftPlayer> Players { get; } = [];
         private DraftBoardState state = new();
         private readonly Dictionary<string, List<string>> priorities = new();
+        private readonly Dictionary<string, DraftCoachPreferences> coachPreferences = new();
         private int revision;
         public async Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division)
         {
@@ -402,6 +473,8 @@ public class PracticeSignupDraftTests
         public Task DeleteImportAsync(string league, string importId) { Players.Clear(); return Task.CompletedTask; }
         public Task<List<string>> PrioritiesAsync(string league, string season, string division, string user) => Task.FromResult(priorities.TryGetValue(user, out var result) ? result : []);
         public Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> value) { priorities[user] = value; return Task.CompletedTask; }
+        public Task<DraftCoachPreferences> CoachPreferencesAsync(string league, string season, string division, string user) => Task.FromResult(coachPreferences.TryGetValue(user, out var value) ? value : new DraftCoachPreferences(priorities.TryGetValue(user, out var ids) ? ids : [], [], []));
+        public Task SaveCoachPreferencesAsync(string league, string season, string division, string user, DraftCoachPreferences value) { coachPreferences[user] = value; priorities[user] = value.PlayerIds; return Task.CompletedTask; }
         public Task<List<string>> PriorityUsersAsync(string league, string season, string division) => Task.FromResult(priorities.Keys.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList());
     }
 }

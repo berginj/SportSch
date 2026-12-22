@@ -16,6 +16,8 @@ public interface IDraftRepository
     Task<List<string>> PrioritiesAsync(string league, string season, string division, string user);
     Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> priorities);
     Task<List<string>> PriorityUsersAsync(string league, string season, string division);
+    Task<DraftCoachPreferences> CoachPreferencesAsync(string league, string season, string division, string user);
+    Task SaveCoachPreferencesAsync(string league, string season, string division, string user, DraftCoachPreferences preferences);
 }
 
 public sealed class DraftRepository(TableServiceClient tables) : IDraftRepository
@@ -69,6 +71,9 @@ public sealed class DraftRepository(TableServiceClient tables) : IDraftRepositor
     }
 
     public async Task<List<string>> PrioritiesAsync(string league, string season, string division, string user)
+        => (await CoachPreferencesAsync(league, season, division, user)).PlayerIds;
+
+    public async Task<DraftCoachPreferences> CoachPreferencesAsync(string league, string season, string division, string user)
     {
         var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPriorities);
         try
@@ -77,19 +82,29 @@ public sealed class DraftRepository(TableServiceClient tables) : IDraftRepositor
             var values = new List<string>();
             foreach (var key in row.Keys.Where(k => k.StartsWith("Data", StringComparison.Ordinal)).OrderBy(k => k == "Data" ? 0 : int.Parse(k[4..])))
                 values.AddRange(JsonSerializer.Deserialize<List<string>>(row.GetString(key)!)!);
-            return values;
+            var schools = row.TryGetValue("Schools", out var schoolValue) ? JsonSerializer.Deserialize<List<string>>((string)schoolValue)! : [];
+            var positions = row.TryGetValue("Positions", out var positionValue) ? JsonSerializer.Deserialize<List<string>>((string)positionValue)! : [];
+            return new(values, schools, positions);
         }
-        catch (RequestFailedException e) when (e.Status == 404) { return []; }
+        catch (RequestFailedException e) when (e.Status == 404) { return new([], [], []); }
     }
 
     public async Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> priorities)
     {
+        var current = await CoachPreferencesAsync(league, season, division, user);
+        await SaveCoachPreferencesAsync(league, season, division, user, current with { PlayerIds = priorities });
+    }
+
+    public async Task SaveCoachPreferencesAsync(string league, string season, string division, string user, DraftCoachPreferences preferences)
+    {
         var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPriorities);
         var row = new TableEntity(Constants.Pk.DraftPriorities(league, season, division, user), "rank");
         var index = 0;
-        foreach (var group in priorities.Chunk(200))
+        foreach (var group in preferences.PlayerIds.Chunk(200))
             row[index++ == 0 ? "Data" : $"Data{index - 1}"] = JsonSerializer.Serialize(group);
         if (index == 0) row["Data"] = "[]";
+        row["Schools"] = JsonSerializer.Serialize(preferences.Schools);
+        row["Positions"] = JsonSerializer.Serialize(preferences.Positions);
         await table.UpsertEntityAsync(row, TableUpdateMode.Replace);
     }
 

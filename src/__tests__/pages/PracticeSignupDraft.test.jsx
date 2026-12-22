@@ -117,7 +117,7 @@ describe("practice signup and draft", () => {
     expect(screen.getByText(/Next:/).parentElement).toHaveTextContent("Team B");
     fireEvent.click(screen.getAllByRole("button", { name: "Prioritize" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
-    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: ["1"] }) })));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: ["1"], schools: [], positions: [] }) })));
     fireEvent.click(screen.getAllByRole("button", { name: "Pick" })[0]);
     expect(screen.getByRole("dialog")).toHaveTextContent("Draft One for Team A");
     expect(api.apiFetch).not.toHaveBeenCalledWith(expect.stringContaining("/draft/picks"), expect.anything());
@@ -179,7 +179,7 @@ describe("practice signup and draft", () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
         const roster = screen.getByRole("region", { name: "Your team roster" });
         expect(roster).toHaveTextContent("Two");
-        expect(roster).toHaveTextContent("Auto-pick: coach priority");
+        expect(roster).toHaveTextContent("Auto-pick: priority list");
         expect(roster).toHaveTextContent("timer expired");
         expect(roster).toHaveTextContent("auto-draft");
         expect(roster.querySelector("time")).toHaveAttribute("datetime", new Date(start + 120000).toISOString());
@@ -229,5 +229,32 @@ describe("practice signup and draft", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Pause draft" }));
     expect(await screen.findByRole("button", { name: "Resume draft" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Skip missed turn" })).toBeInTheDocument();
+  });
+
+  it("renders snake board cells, current and latest highlights, and saves private school/position preferences", async () => {
+    const board = { ...draft, rounds: 2, teams: [...draft.teams, { teamId: "C", name: "Team C" }], players: [{ playerId: "1", name: "One", rank: 1, school: "West", position: "Pitcher" }, { playerId: "2", name: "Two", rank: 2, school: "East", position: "Catcher" }], picks: [{ overall: 1, round: 1, pickInRound: 1, teamId: "A", playerId: "1", source: "timeout", reason: "school-position" }, { overall: 2, round: 1, pickInRound: 2, teamId: "B", playerId: null, skipped: true }], current: { overall: 3, round: 1, pickInRound: 3, teamId: "C" } };
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (opts?.method === "PUT") return Promise.resolve({ ...board, ...JSON.parse(opts.body), preferredSchools: JSON.parse(opts.body).schools, preferredPositions: JSON.parse(opts.body).positions });
+      return Promise.resolve(board);
+    });
+    render(<DraftPage leagueId="league" me={me} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    const grid = await screen.findByRole("table", { name: /Draft picks by round/ });
+    expect(grid.rows).toHaveLength(3);
+    expect(grid.rows[0].cells).toHaveLength(4);
+    expect(grid.rows[1].cells[1]).toHaveTextContent("One");
+    expect(grid.rows[1].cells[1]).toHaveTextContent("West · Pitcher");
+    expect(grid.rows[1].cells[1]).toHaveTextContent("Auto · position + school");
+    expect(grid.rows[1].cells[2]).toHaveTextContent("Skipped");
+    expect(grid.rows[1].cells[2]).toHaveClass("draft-grid__latest");
+    expect(grid.rows[1].cells[3]).toHaveClass("draft-grid__clock");
+    expect(grid.rows[2].cells[1]).toHaveTextContent("#6");
+    expect(grid.rows[2].cells[3]).toHaveTextContent("#4");
+    expect(screen.getByRole("region", { name: "Scrollable draft board" })).toHaveAttribute("tabindex", "0");
+    fireEvent.click(screen.getByRole("checkbox", { name: "West" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pitcher" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: [], schools: ["West"], positions: ["Pitcher"] }) })));
   });
 });
