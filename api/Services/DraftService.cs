@@ -17,18 +17,24 @@ public interface IDraftService
     Task<string> ExportAsync(string season, string division, string teamId, string user, CorrelationContext context);
 }
 
-public sealed class DraftService(IDraftRepository repository, IMembershipRepository memberships, ITeamRepository teams) : IDraftService
+public sealed class DraftService(IDraftRepository repository, IMembershipRepository memberships, ITeamRepository teams, TimeProvider? clock = null) : IDraftService
 {
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
+    private DateTimeOffset Now => clock.GetUtcNow();
+
     public async Task<DraftView> GetAsync(string season, string division, string user, CorrelationContext context)
     {
         var actor = await Actor(user, context.LeagueId, division);
         var (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         if (actor.Coach && state.TeamIds.Count > 0 && !state.TeamIds.Any(id => id.Equals(actor.Team, StringComparison.OrdinalIgnoreCase)))
             throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "This team is not participating in the draft.");
+        await Resolve(context.LeagueId, season, division);
+        (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         var available = await Teams(context.LeagueId, division);
-        var players = (await repository.PlayersAsync(context.LeagueId, state.RosterImportId)).OrderBy(x => x.Rank ?? int.MaxValue).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var players = (await repository.PlayersAsync(context.LeagueId, state.RosterImportId)).OrderBy(x => x.Rank ?? int.MaxValue).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.PlayerId, StringComparer.OrdinalIgnoreCase).ToList();
         var priorities = actor.Coach ? await repository.PrioritiesAsync(context.LeagueId, Scope(season), Scope(division), user) : [];
-        return new(season, division, state.Status, state.TeamIds.Select(id => available.FirstOrDefault(t => t.TeamId.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? new DraftTeam(id, id)).ToList(), available, players, state.Picks, priorities, state.Rounds, Turn(state, state.Picks.Count), Turn(state, state.Picks.Count + 1), actor.Team, actor.Admin);
+        var remaining = state.Status == "paused" ? (int?)Math.Ceiling((state.RemainingMilliseconds ?? state.TurnSeconds * 1000L) / 1000d) : state.Status == "active" && state.TurnDeadline.HasValue ? Math.Max(0, (int)Math.Ceiling((state.TurnDeadline.Value - Now).TotalSeconds)) : null;
+        return new(season, division, state.Status, state.TeamIds.Select(id => available.FirstOrDefault(t => t.TeamId.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? new DraftTeam(id, id)).ToList(), available, players, state.Picks, priorities, state.Rounds, state.Status == "completed" ? null : Turn(state, state.Picks.Count), state.Status == "completed" ? null : Turn(state, state.Picks.Count + 1), actor.Team, actor.Admin, state.TurnStartedAt, state.TurnDeadline, remaining, state.TurnSeconds, Now);
     }
 
     public async Task<DraftView> ConfigureAsync(string season, string division, DraftSetup request, string user, CorrelationContext context)
@@ -45,6 +51,7 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
             if (request.Rounds!.Value * ids.Count > 150) throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "A draft supports at most 150 picks.");
             state.TeamIds = ids.Select(x => available.First(t => t.TeamId.Equals(x.Trim(), StringComparison.OrdinalIgnoreCase)).TeamId).ToList();
             state.Rounds = request.Rounds.Value;
+            state.TurnSeconds = 120;
         });
         return await GetAsync(season, division, user, context);
     }
@@ -88,6 +95,7 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
             if (state.Status != "setup") throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "Draft is already started.");
             if (state.TeamIds.Count < 2 || state.RosterImportId == "") throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "Configure at least two teams and import a roster before starting.");
             state.Status = "active";
+            StartTurn(state, Now);
         }, async state =>
         {
             var players = await repository.PlayersAsync(context.LeagueId, state.RosterImportId);
@@ -99,6 +107,7 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
     public async Task<DraftView> PickAsync(string season, string division, DraftPickRequest request, string user, CorrelationContext context)
     {
         var actor = await Actor(user, context.LeagueId, division);
+        await Resolve(context.LeagueId, season, division);
         await Change(context.LeagueId, season, division, state =>
         {
             var turn = Turn(state, state.Picks.Count);
@@ -107,8 +116,8 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
             if (!actor.Coach || !actor.Team.Equals(turn.TeamId, StringComparison.OrdinalIgnoreCase)) throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "It is not your team's turn.");
             var id = (request.PlayerId ?? "").Trim();
             if (id == "" || state.Picks.Any(p => !p.Skipped && string.Equals(p.PlayerId, id, StringComparison.OrdinalIgnoreCase))) throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "Player is already selected or invalid.");
-            state.Picks.Add(new(turn.Overall, turn.Round, turn.PickInRound, turn.TeamId, id, DateTimeOffset.UtcNow));
-            if (state.Picks.Count >= state.TeamIds.Count * state.Rounds) state.Status = "completed";
+            state.Picks.Add(new(turn.Overall, turn.Round, turn.PickInRound, turn.TeamId, id, Now, Actor: user));
+            Advance(state, Now);
         }, async state =>
         {
             var id = (request.PlayerId ?? "").Trim();
@@ -124,6 +133,7 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
     {
         var actor = await Actor(user, context.LeagueId, division);
         if (!actor.Coach) throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "Only coaches can save personal priorities.");
+        await Resolve(context.LeagueId, season, division);
         var (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         if (state.TeamIds.Count > 0 && !state.TeamIds.Any(id => id.Equals(actor.Team, StringComparison.OrdinalIgnoreCase)))
             throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "This team is not participating in the draft.");
@@ -140,25 +150,29 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
         await Admin(user, context.LeagueId);
         var action = (request.Action ?? "").Trim().ToLowerInvariant();
         if (action is not ("pause" or "resume" or "skip")) throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "Action must be pause, resume or skip.");
+        await Resolve(context.LeagueId, season, division);
         await Change(context.LeagueId, season, division, state =>
         {
             if (action == "pause")
             {
                 if (state.Status != "active") throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "Only an active draft can be paused.");
+                state.RemainingMilliseconds = state.TurnDeadline.HasValue ? Math.Max(0, (long)(state.TurnDeadline.Value - Now).TotalMilliseconds) : state.TurnSeconds * 1000L;
                 state.Status = "paused";
+                state.TurnDeadline = null;
             }
             else if (action == "resume")
             {
                 if (state.Status != "paused") throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "Only a paused draft can be resumed.");
                 state.Status = "active";
+                StartTurn(state, Now, state.RemainingMilliseconds ?? state.TurnSeconds * 1000L);
             }
             else
             {
                 var turn = Turn(state, state.Picks.Count);
                 if (state.Status is not ("active" or "paused") || turn is null) throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "There is no turn to skip.");
                 if (request.ExpectedPick != turn.Overall) throw new ApiGuards.HttpError(409, ErrorCodes.CONCURRENT_MODIFICATION, "The pick has advanced; refresh the board.");
-                state.Picks.Add(new(turn.Overall, turn.Round, turn.PickInRound, turn.TeamId, null, DateTimeOffset.UtcNow, true, user));
-                if (state.Picks.Count >= state.TeamIds.Count * state.Rounds) state.Status = "completed";
+                state.Picks.Add(new(turn.Overall, turn.Round, turn.PickInRound, turn.TeamId, null, Now, true, user, "commissioner-skip"));
+                Advance(state, Now);
             }
         });
         return await GetAsync(season, division, user, context);
@@ -168,27 +182,100 @@ public sealed class DraftService(IDraftRepository repository, IMembershipReposit
     {
         var actor = await Actor(user, context.LeagueId, division);
         if (!actor.Admin && !actor.Team.Equals(teamId, StringComparison.OrdinalIgnoreCase)) throw new ApiGuards.HttpError(403, ErrorCodes.FORBIDDEN, "Coaches can export only their own team's roster.");
+        await Resolve(context.LeagueId, season, division);
         var (state, _) = await repository.GetAsync(context.LeagueId, Scope(season), Scope(division));
         if (!state.TeamIds.Any(id => id.Equals(teamId, StringComparison.OrdinalIgnoreCase))) throw new ApiGuards.HttpError(404, ErrorCodes.TEAM_NOT_FOUND, "Team is not participating in this draft.");
         var players = (await repository.PlayersAsync(context.LeagueId, state.RosterImportId)).ToDictionary(p => p.PlayerId, StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("teamId,overall,round,playerId,name\n");
+        var csv = new StringBuilder("teamId,overall,round,playerId,name,source,reason,pickedAt\n");
         foreach (var pick in state.Picks.Where(p => !p.Skipped && p.TeamId.Equals(teamId, StringComparison.OrdinalIgnoreCase) && p.PlayerId is not null).OrderBy(p => p.Overall))
         {
             var player = players.GetValueOrDefault(pick.PlayerId!);
-            csv.AppendLine($"{Csv(teamId)},{pick.Overall},{pick.Round},{Csv(pick.PlayerId!)},{Csv(player?.Name ?? "")}");
+            csv.AppendLine($"{Csv(teamId)},{pick.Overall},{pick.Round},{Csv(pick.PlayerId!)},{Csv(player?.Name ?? "")},{Csv(pick.Source)},{Csv(pick.Reason ?? "")},{Csv(pick.PickedAt.ToString("O"))}");
         }
         return csv.ToString();
     }
 
     private static string Csv(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
 
+    private static void StartTurn(DraftBoardState state, DateTimeOffset now, long? remaining = null)
+    {
+        state.TurnStartedAt = now;
+        state.TurnDeadline = now.AddMilliseconds(remaining ?? state.TurnSeconds * 1000L);
+        state.RemainingMilliseconds = null;
+    }
+
+    private static void Advance(DraftBoardState state, DateTimeOffset now)
+    {
+        if (state.Picks.Count >= state.TeamIds.Count * state.Rounds)
+        {
+            state.Status = "completed";
+            state.TurnStartedAt = null; state.TurnDeadline = null; state.RemainingMilliseconds = null;
+        }
+        else if (state.Status == "active") StartTurn(state, now);
+        else if (state.Status == "paused") { state.TurnStartedAt = now; state.TurnDeadline = null; state.RemainingMilliseconds = state.TurnSeconds * 1000L; }
+    }
+
+    private async Task Resolve(string league, string season, string division)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            var (state, etag) = await repository.GetAsync(league, Scope(season), Scope(division));
+            if (state.Status == "setup" || state.Status == "completed") return;
+            if (state.Status == "active" && state.TurnDeadline is null) { StartTurn(state, Now); if (await repository.SaveAsync(league, Scope(season), Scope(division), state, etag)) return; continue; }
+            if (state.Status != "active" || state.TurnDeadline is null || state.TurnDeadline > Now) return;
+            var changed = false;
+            var now = Now;
+            while (state.Status == "active" && state.TurnDeadline.HasValue && state.TurnDeadline <= now)
+            {
+                var turn = Turn(state, state.Picks.Count);
+                if (turn is null) break;
+                var deadline = state.TurnDeadline.Value;
+                var (player, reason) = await AutoPlayer(league, season, division, state, turn.TeamId);
+                if (player is null) throw new ApiGuards.HttpError(409, ErrorCodes.CONFLICT, "No available player remains for the timed pick.");
+                state.Picks.Add(new(turn.Overall, turn.Round, turn.PickInRound, turn.TeamId, player.PlayerId, deadline, Actor: "auto-draft", Source: "timeout", Reason: reason));
+                changed = true;
+                Advance(state, deadline);
+            }
+            if (changed && await repository.SaveAsync(league, Scope(season), Scope(division), state, etag)) return;
+            if (!changed) return;
+        }
+        throw new ApiGuards.HttpError(409, ErrorCodes.CONCURRENT_MODIFICATION, "The board changed. Refresh and try again.");
+    }
+
+    private async Task<(DraftPlayer? Player, string Reason)> AutoPlayer(string league, string season, string division, DraftBoardState state, string team)
+    {
+        var players = await repository.PlayersAsync(league, state.RosterImportId);
+        var picked = state.Picks.Where(p => p.PlayerId is not null).Select(p => p.PlayerId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var available = players.Where(p => !picked.Contains(p.PlayerId)).ToList();
+        var users = await repository.PriorityUsersAsync(league, Scope(season), Scope(division));
+        var priorities = new List<string>();
+        foreach (var user in users)
+        {
+            var member = await memberships.GetMembershipAsync(user, league);
+            if (member is null || (member.GetString("Role") ?? "") != Constants.Roles.Coach || !(member.GetString("Division") ?? "").Equals(division, StringComparison.OrdinalIgnoreCase) || !(member.GetString("TeamId") ?? "").Equals(team, StringComparison.OrdinalIgnoreCase)) continue;
+            var list = await repository.PrioritiesAsync(league, Scope(season), Scope(division), user);
+            if (list.Count > 0) { priorities = list; break; }
+        }
+        var preferred = priorities.Select(id => available.FirstOrDefault(p => p.PlayerId.Equals(id, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(p => p is not null);
+        if (preferred is not null) return (preferred, "coach-priority");
+        var fallback = available.OrderBy(p => p.Rank ?? int.MaxValue).ThenBy(p => p.PlayerId, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        return (fallback, fallback?.Rank is not null ? "roster-rank" : "roster-order");
+    }
+
     private async Task Change(string league, string season, string division, Action<DraftBoardState> apply, Func<DraftBoardState, Task>? validate = null)
     {
         for (var attempt = 0; attempt < 8; attempt++)
         {
             var (state, etag) = await repository.GetAsync(league, Scope(season), Scope(division));
+            var deadline = state.Status == "active" ? state.TurnDeadline : null;
+            if (deadline.HasValue && deadline <= Now)
+            {
+                await Resolve(league, season, division);
+                continue;
+            }
             apply(state);
             if (validate is not null) await validate(state);
+            if (deadline.HasValue && deadline <= Now) { await Resolve(league, season, division); continue; }
             if (await repository.SaveAsync(league, Scope(season), Scope(division), state, etag)) return;
         }
         throw new ApiGuards.HttpError(409, ErrorCodes.CONCURRENT_MODIFICATION, "The board changed. Refresh and try again.");

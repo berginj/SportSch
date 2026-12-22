@@ -156,6 +156,58 @@ describe("practice signup and draft", () => {
     } finally { vi.useRealTimers(); }
   });
 
+    it("shows the clock and updates the coach roster immediately after manual, polled timeout picks and completion", async () => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      let board = { ...draft, turnDeadline: new Date(start + 120000).toISOString(), serverTime: new Date(start).toISOString(), turnSeconds: 120 };
+      api.apiFetch.mockImplementation((path, opts) => {
+        if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+        if (opts?.method === "POST") { board = { ...board, picks: [{ overall: 1, round: 1, teamId: "A", playerId: "1", source: "manual" }], current: draft.next }; }
+        return Promise.resolve(board);
+      });
+      try {
+        render(<DraftPage leagueId="league" me={me} />);
+        fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByText("2:00")).toBeInTheDocument();
+        expect(screen.getByRole("region", { name: "Your team roster" })).toHaveTextContent("No players picked for your team yet");
+        fireEvent.click(screen.getAllByRole("button", { name: "Pick" })[0]);
+        fireEvent.click(screen.getByRole("button", { name: "Confirm pick" }));
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("region", { name: "Your team roster" })).toHaveTextContent("One");
+        board = { ...board, status: "completed", current: null, next: null, turnDeadline: null, picks: [...board.picks, { overall: 2, round: 1, teamId: "A", playerId: "2", source: "timeout", reason: "coach-priority", actor: "auto-draft", pickedAt: new Date(start + 120000).toISOString() }] };
+        await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+        const roster = screen.getByRole("region", { name: "Your team roster" });
+        expect(roster).toHaveTextContent("Two");
+        expect(roster).toHaveTextContent("Auto-pick: coach priority");
+        expect(roster).toHaveTextContent("timer expired");
+        expect(roster).toHaveTextContent("auto-draft");
+        expect(roster.querySelector("time")).toHaveAttribute("datetime", new Date(start + 120000).toISOString());
+        expect(screen.getByText("Draft completed.")).toBeInTheDocument();
+        expect(roster).toHaveTextContent("One");
+        expect(screen.queryByText("Time remaining")).not.toBeInTheDocument();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("warns the coach near expiry and displays paused remaining time without a live countdown", async () => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      api.apiFetch.mockImplementation(path => path === "/api/divisions" ? Promise.resolve([{ code: "D", name: "Division D" }]) : Promise.resolve({ ...draft, turnDeadline: new Date(start + 30000).toISOString(), serverTime: new Date(start).toISOString() }));
+      try {
+        const { unmount } = render(<DraftPage leagueId="league" me={me} />);
+        fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByText("0:30")).toBeInTheDocument();
+        expect(screen.getByText("Your turn is ending soon.")).toBeInTheDocument();
+        unmount();
+        api.apiFetch.mockImplementation(path => path === "/api/divisions" ? Promise.resolve([]) : Promise.resolve({ ...draft, status: "paused", remainingSeconds: 75, turnDeadline: null }));
+        render(<DraftPage leagueId="league" me={me} />);
+        fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByText("1:15")).toBeInTheDocument();
+        expect(screen.getByText(/resume restores the remaining time/)).toBeInTheDocument();
+      } finally { vi.useRealTimers(); }
+    });
   it("shows commissioner controls and explicit practice conflicts/assignments", async () => {
     api.apiFetch.mockImplementation((path) => {
       if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);

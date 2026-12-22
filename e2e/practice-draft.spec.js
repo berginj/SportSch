@@ -123,3 +123,30 @@ test("invited coach sees predicted weekly Ponytail options before team assignmen
   await expect(page.getByText("Preferences saved. No space has been reserved.")).toBeVisible();
   await capture(page, "predicted-practice-assigned", testInfo.project.name);
 });
+
+test("coach sees live draft countdown and roster after a timed pick and completion", async ({ page, context }, testInfo) => {
+  await context.addInitScript(() => localStorage.setItem("gameswap_leagueId", "league"));
+  const me = { userId: "coach", email: "coach@example.test", memberships: [{ leagueId: "league", role: "Coach", team: { division: "D", teamId: "A" } }] };
+  const players = [{ playerId: "1", name: "One", rank: 1 }, { playerId: "2", name: "Two", rank: 2 }];
+  let board = { season: "Spring", division: "D", status: "active", teams: [{ teamId: "A", name: "Team A" }, { teamId: "B", name: "Team B" }], availableTeams: [], players, picks: [], priorities: [], rounds: 1, current: { overall: 1, round: 1, pickInRound: 1, teamId: "A" }, next: { overall: 2, round: 1, pickInRound: 2, teamId: "B" }, coachTeamId: "A", canManage: false, turnSeconds: 120 };
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/draft" && route.request().method() === "GET" && !board.picks.length) {
+      board = { ...board, serverTime: new Date().toISOString(), turnDeadline: new Date(Date.now() + 120000).toISOString() };
+    }
+    const data = url.pathname === "/api/me" ? me : url.pathname === "/api/divisions" ? [{ code: "D", name: "Division D" }] : url.pathname === "/api/draft" ? board : [];
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto("/?draftSeason=Spring&draftDivision=D#draft");
+  await expect(page.getByRole("heading", { name: "Player draft" })).toBeVisible();
+  await expect(page.getByText("Time remaining:")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Your team roster" })).toContainText("No players picked");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await capture(page, "draft-timer", testInfo.project.name);
+  board = { ...board, status: "completed", current: null, next: null, turnDeadline: null, picks: [{ overall: 1, round: 1, teamId: "A", playerId: "1", source: "timeout", reason: "coach-priority", actor: "auto-draft", pickedAt: new Date().toISOString() }, { overall: 2, round: 1, teamId: "B", playerId: "2", source: "manual" }] };
+  await expect(page.getByRole("region", { name: "Your team roster" })).toContainText("One", { timeout: 7000 });
+  await expect(page.getByRole("region", { name: "Your team roster" })).toContainText("Auto-pick: coach priority");
+  await expect(page.getByRole("region", { name: "Your team roster" })).not.toContainText("Two");
+  await expect(page.getByText("Draft completed.")).toBeVisible();
+  await capture(page, "draft-roster-completed", testInfo.project.name);
+});

@@ -40,19 +40,26 @@ export default function DraftPage({ leagueId, me }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const clockOffset = useRef(0);
   const admin = !!me?.isGlobalAdmin || membership?.role === "LeagueAdmin";
 
+  const setBoard = useCallback(next => {
+    if (next.serverTime) clockOffset.current = Date.parse(next.serverTime) - Date.now();
+    setNow(Date.now());
+    setData(next);
+  }, []);
   const load = useCallback(async (silent = false) => {
     if (!leagueId || !season || !division) return;
     if (!silent) setError("");
-    setConnectionError("");
     try {
       const next = await api(`/api/draft${query(season, division)}`);
-      setData(next);
+      setBoard(next);
+      setConnectionError("");
       if (!silent) { setOrder(next.teams.map(t => t.teamId)); setRounds(next.rounds); }
       if (!prioritiesDirty.current) setPriorities(next.priorities || []);
     } catch (e) { if (silent) setConnectionError(e.message || "Live updates are unavailable."); else setError(e.message); }
-  }, [api, leagueId, season, division]);
+  }, [api, leagueId, season, division, setBoard]);
 
   useEffect(() => {
     if (!leagueId) return;
@@ -62,9 +69,17 @@ export default function DraftPage({ leagueId, me }) {
   useEffect(() => { prioritiesDirty.current = false; setPriorities([]); }, [leagueId, season, division]);
   useEffect(() => {
     if (!season || !division || data?.status !== "active") return;
-    const timer = window.setInterval(() => load(true), 5000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => load(true), 2000);
+    const onFocus = () => load(true);
+    window.addEventListener("focus", onFocus);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
   }, [season, division, data?.status, load]);
+  useEffect(() => {
+    if (data?.status !== "active" || !data.turnDeadline) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    const deadline = window.setTimeout(() => load(true), Math.max(0, Date.parse(data.turnDeadline) - Date.now() - clockOffset.current + 100));
+    return () => { window.clearInterval(timer); window.clearTimeout(deadline); };
+  }, [data?.status, data?.turnDeadline, load]);
 
   async function action(suffix, method, body, success) {
     setBusy(true); setError(""); setMessage("");
@@ -76,7 +91,7 @@ export default function DraftPage({ leagueId, me }) {
         setMessage(`${result.imported} players imported.`);
         await load();
       } else {
-        setData(result); setOrder(result.teams.map(t => t.teamId)); setRounds(result.rounds);
+        setBoard(result); setOrder(result.teams.map(t => t.teamId)); setRounds(result.rounds);
         if (suffix === "/priorities") { prioritiesDirty.current = false; setPriorities(result.priorities || []); }
         else if (!prioritiesDirty.current) setPriorities(result.priorities || []);
         setMessage(success);
@@ -109,13 +124,18 @@ export default function DraftPage({ leagueId, me }) {
     if (!current || !await requestConfirm({ title: "Confirm player pick", message: `Draft ${player.name} for ${teamName(current.teamId)}? This cannot be undone.`, confirmLabel: "Confirm pick" })) return;
     await action("/picks", "POST", { playerId: player.playerId, expectedPick: current.overall }, "Player selected.");
   }
-  const picked = new Set(data?.picks?.map(p => p.playerId) || []);
+  const picked = new Set(data?.picks?.filter(p => p.playerId).map(p => p.playerId) || []);
   const players = [...(data?.players || [])].sort((a, b) => {
     const ai = priorities.indexOf(a.playerId), bi = priorities.indexOf(b.playerId);
     return (ai < 0 ? 9999 : ai) - (bi < 0 ? 9999 : bi) || (a.rank || 9999) - (b.rank || 9999) || a.name.localeCompare(b.name);
   });
   const teamName = id => data?.teams?.find(t => t.teamId === id)?.name || id;
   const current = data?.current;
+  const ownPicks = data?.picks?.filter(p => !p.skipped && p.teamId === data.coachTeamId) || [];
+  const seconds = data?.status === "paused" ? data.remainingSeconds : data?.turnDeadline ? Math.max(0, Math.ceil((Date.parse(data.turnDeadline) - now - clockOffset.current) / 1000)) : null;
+  const countdown = seconds == null ? "" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const pickLabel = p => p.skipped ? `Skipped by commissioner (${p.actor || "commissioner"})` : p.source === "timeout" ? `Auto-pick: ${p.reason === "coach-priority" ? "coach priority" : p.reason === "roster-rank" ? "roster rank" : "roster order"} (timer expired)` : "Manual pick";
+  const pickAudit = p => p.source === "timeout" && <span className="subtle"> · {p.actor || "auto-draft"}{p.pickedAt && <> · <time dateTime={p.pickedAt}>{new Date(p.pickedAt).toLocaleString()}</time></>}</span>;
 
   async function exportRoster(teamId) {
     setError("");
@@ -137,9 +157,10 @@ export default function DraftPage({ leagueId, me }) {
     {data && <><div className="card"><div className="card__header"><h2 className="h3">Draft progress</h2></div><div className="card__body stack gap-2">
       <div className="row gap-2"><span className="pill">{data.status}</span><span>{data.picks.length} / {data.teams.length * data.rounds} picks</span><span>{data.players.length - picked.size} remaining players</span></div>
       {!!data.teams.length && <div className="subtle">Initial order: {data.teams.map(t => t.name).join(" → ")}</div>}
-      {current && <div className="callout"><b>Current:</b> Round {current.round}, pick {current.overall} — {teamName(current.teamId)}{data.next && <> · <b>Next:</b> {teamName(data.next.teamId)}</>}</div>}
+      {current && <div className="callout"><b>On the clock:</b> Round {current.round}, pick {current.overall} — {teamName(current.teamId)}{data.next && <> · <b>Next:</b> {teamName(data.next.teamId)}</>}</div>}
+      {["active", "paused"].includes(data.status) && current && <div className={seconds != null && seconds <= 30 && data.status === "active" ? "callout callout--warning" : "callout"} role="status"><b>{data.status === "paused" ? "Clock paused" : "Time remaining"}:</b> {countdown || "2:00"}{data.status === "active" && <span> · Auto-pick uses the coach’s private priorities, then roster rank.</span>}{seconds != null && seconds <= 30 && data.status === "active" && current.teamId === data.coachTeamId && <b> Your turn is ending soon.</b>}</div>}
       {data.status === "completed" && <div className="callout" role="status">Draft completed.</div>}
-      {data.status === "paused" && <div className="callout callout--warning" role="status">Draft paused. Picks are disabled until the commissioner resumes.</div>}
+      {data.status === "paused" && <div className="callout callout--warning" role="status">Draft paused. Picks and the clock are stopped; resume restores the remaining time.</div>}
       {admin && data.status === "active" && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "pause" }, "Draft paused.")}>Pause draft</button>}
       {admin && data.status === "paused" && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "resume" }, "Draft resumed.")}>Resume draft</button>}
       {admin && current && ["active", "paused"].includes(data.status) && <button className="btn" disabled={busy} onClick={() => action("/control", "POST", { action: "skip", expectedPick: current.overall }, "Missed turn skipped; no player selected.")}>Skip missed turn</button>}
@@ -155,9 +176,13 @@ export default function DraftPage({ leagueId, me }) {
         <button className="btn btn--primary" disabled={busy || !data.players.length || order.length < 2} onClick={() => action("/start", "POST", null, "Draft started.")}>Start draft</button>
         {(!data.players.length || order.length < 2) && <p className="subtle">Before starting: {!data.players.length ? "import a roster" : ""}{!data.players.length && order.length < 2 ? " and " : ""}{order.length < 2 ? "select at least two teams" : ""}.</p>}</>}
     </div></div>
+    {!admin && data.coachTeamId && <div className="card" role="region" aria-label="Your team roster"><div className="card__header"><h2 className="h3">Your team roster · {teamName(data.coachTeamId)}</h2></div><div className="card__body stack gap-2" aria-live="polite">
+      {!ownPicks.length && <p className="muted">No players picked for your team yet.</p>}
+      {ownPicks.map(p => <div key={p.overall}><b>#{p.overall} · {data.players.find(x => x.playerId === p.playerId)?.name || p.playerId}</b> <span className="subtle">— {pickLabel(p)}</span>{pickAudit(p)}</div>)}
+    </div></div>}
     <div className="card"><div className="card__header"><h2 className="h3">Players</h2></div><div className="card__body stack gap-2">
       {!players.length && <p className="muted">{admin ? "No roster imported yet. Use Commissioner setup to import a CSV or Excel file." : "No roster published yet. The commissioner will import it before the draft starts."}</p>}
-      {!admin && players.length > 0 && <button className="btn" disabled={busy} onClick={() => action("/priorities", "PUT", { playerIds: priorities }, "Personal priorities saved.")}>Save personal priorities</button>}
+      {!admin && players.length > 0 && <><p className="subtle">Save your private priorities before or during the draft. They are used only when your two-minute turn expires; you still pick live.</p><button className="btn" disabled={busy} onClick={() => action("/priorities", "PUT", { playerIds: priorities }, "Personal priorities saved.")}>Save personal priorities</button></>}
       {!admin && priorities.length > 0 && <div className="stack gap-2">{priorities.map((id, i) => <div key={id} className="row gap-2"><b>#{i + 1} {data.players.find(p => p.playerId === id)?.name || id}</b><button className="btn btn--sm" disabled={i === 0} onClick={() => movePriority(i, -1)}>Up</button><button className="btn btn--sm" disabled={i === priorities.length - 1} onClick={() => movePriority(i, 1)}>Down</button></div>)}</div>}
       {players.map(p => <div key={p.playerId} className="row gap-2 items-center"><div className="flex-1"><b>{p.name}</b> <span className="subtle">#{p.playerId}{p.rank ? ` · Rank ${p.rank}` : ""}</span></div>
         {picked.has(p.playerId) ? <span className="pill">Picked</span> : <>{!admin && <button className="btn btn--sm" onClick={() => rank(p.playerId)}>{priorities.includes(p.playerId) ? `Priority ${priorities.indexOf(p.playerId) + 1}` : "Prioritize"}</button>}
@@ -166,7 +191,7 @@ export default function DraftPage({ leagueId, me }) {
     </div></div>
     <div className="card"><div className="card__header"><h2 className="h3">Picks and team rosters</h2></div><div className="card__body stack gap-2">
       {!data.picks.length && <p className="muted">No picks yet.</p>}
-      {data.picks.map(p => <div key={p.overall}>#{p.overall} · Round {p.round} · {teamName(p.teamId)} — {p.skipped ? `Skipped by commissioner (${p.actor || "commissioner"})` : data.players.find(x => x.playerId === p.playerId)?.name || p.playerId}</div>)}
+      {data.picks.map(p => <div key={p.overall}>#{p.overall} · Round {p.round} · {teamName(p.teamId)} — {p.skipped ? pickLabel(p) : <>{data.players.find(x => x.playerId === p.playerId)?.name || p.playerId} <span className="subtle">({pickLabel(p)})</span></>}{pickAudit(p)}</div>)}
       {data.teams.filter(t => admin || t.teamId === data.coachTeamId).map(t => <button key={t.teamId} className="btn btn--sm" onClick={() => exportRoster(t.teamId)}>Export {t.name} roster CSV</button>)}
     </div></div></>}
   </div>;

@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Data.Tables;
@@ -198,6 +199,132 @@ public class PracticeSignupDraftTests
     }
 
     [Fact]
+    public async Task TimeoutUsesPrivateCoachPrioritiesThenRosterRankAndStableId()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 2), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank\n3,Third,2\n2,Second,1\n1,First,1\n4,Fourth,3"), "admin", context);
+        await service.PrioritiesAsync("Spring", "D", new(["3", "2"]), "a", context);
+        var start = await service.StartAsync("Spring", "D", "admin", context);
+        Assert.Equal(120, start.TurnSeconds);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(120), start.TurnDeadline);
+        clock.Advance(120);
+        var timeout = await service.GetAsync("Spring", "D", "b", context);
+        var first = Assert.Single(timeout.Picks);
+        Assert.Equal("3", first.PlayerId);
+        Assert.Equal("timeout", first.Source);
+        Assert.Equal("coach-priority", first.Reason);
+        Assert.Equal("auto-draft", first.Actor);
+        Assert.Equal(start.TurnDeadline, first.PickedAt);
+        Assert.Empty(timeout.Priorities);
+        Assert.Contains("timeout", await service.ExportAsync("Spring", "D", "A", "a", context));
+        clock.Advance(120);
+        var next = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal("1", next.Picks[1].PlayerId);
+        Assert.Equal("roster-rank", next.Picks[1].Reason);
+        clock.Advance(120);
+        await service.GetAsync("Spring", "D", "admin", context);
+        clock.Advance(120);
+        var end = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal("completed", end.Status);
+        Assert.Null(end.Current);
+        Assert.Null(end.TurnDeadline);
+        Assert.Equal("2", end.Picks[2].PlayerId);
+        Assert.Equal("4", end.Picks[3].PlayerId);
+        Assert.Equal("roster-rank", end.Picks[3].Reason);
+    }
+
+    [Fact]
+    public async Task ConsecutiveExpiredTurnsUseEachDeadlineAndCompleteWithoutDuplicatePicks()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B", "C"], 2), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n6,Six\n5,Five\n4,Four\n3,Three\n2,Two\n1,One"), "admin", context);
+        var start = await service.StartAsync("Spring", "D", "admin", context);
+        clock.Advance(900);
+        var end = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal("completed", end.Status);
+        Assert.Equal(new[] { "A", "B", "C", "C", "B", "A" }, end.Picks.Select(p => p.TeamId));
+        Assert.Equal(new[] { "1", "2", "3", "4", "5", "6" }, end.Picks.Select(p => p.PlayerId));
+        for (var i = 0; i < end.Picks.Count; i++) Assert.Equal(start.TurnDeadline!.Value.AddSeconds(i * 120), end.Picks[i].PickedAt);
+        Assert.All(end.Picks, p => { Assert.Equal("timeout", p.Source); Assert.Equal("roster-order", p.Reason); });
+        Assert.Equal(6, (await service.GetAsync("Spring", "D", "admin", context)).Picks.Count);
+    }
+
+    [Fact]
+    public async Task PausePreservesRemainingTimeAndResumeStartsFreshFromThatRemainingWindow()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 1), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n2,Two"), "admin", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        clock.Advance(45);
+        var paused = await service.ControlAsync("Spring", "D", new("pause", null), "admin", context);
+        Assert.Equal(75, paused.RemainingSeconds);
+        Assert.Null(paused.TurnDeadline);
+        clock.Advance(1000);
+        Assert.Empty((await service.GetAsync("Spring", "D", "admin", context)).Picks);
+        var resumed = await service.ControlAsync("Spring", "D", new("resume", null), "admin", context);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(75), resumed.TurnDeadline);
+        clock.Advance(74);
+        Assert.Empty((await service.GetAsync("Spring", "D", "a", context)).Picks);
+        clock.Advance(1);
+        var pick = (await service.GetAsync("Spring", "D", "a", context)).Picks.Single();
+        Assert.Equal("1", pick.PlayerId);
+        Assert.Equal("timeout", pick.Source);
+    }
+
+    [Fact]
+    public async Task ExpiredManualPickLosesToTimeoutAndRetriesNeverDuplicate()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 1), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n2,Two"), "admin", context);
+        await service.PrioritiesAsync("Spring", "D", new(["2"]), "a", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        clock.Advance(120);
+        draft.Gate = true;
+        var manual = service.PickAsync("Spring", "D", new("1", 1), "a", context);
+        var read = service.GetAsync("Spring", "D", "b", context);
+        var manualResult = await manual.ContinueWith(t => t.IsCompletedSuccessfully);
+        Assert.False(manualResult);
+        var board = await read;
+        Assert.Single(board.Picks);
+        Assert.Equal("2", board.Picks.Single().PlayerId);
+        Assert.Equal("timeout", board.Picks.Single().Source);
+        Assert.Equal("B", board.Current!.TeamId);
+        Assert.Equal(2, board.Current.Overall);
+    }
+
+    [Fact]
+    public async Task LegacyActiveBoardsStartClockOnFirstReadAndEmptyOrExhaustedPrioritiesFallback()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A", "B"], 1), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,rank\n1,One,2\n2,Two,1"), "admin", context);
+        var (legacy, etag) = await draft.GetAsync("league", "Spring", "D");
+        legacy.Status = "active";
+        legacy.TurnDeadline = null;
+        await draft.SaveAsync("league", "Spring", "D", legacy, etag);
+        var board = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(120), board.TurnDeadline);
+        await service.PrioritiesAsync("Spring", "D", new([]), "a", context);
+        clock.Advance(120);
+        Assert.Equal("2", (await service.GetAsync("Spring", "D", "admin", context)).Picks.Single().PlayerId);
+        await service.PrioritiesAsync("Spring", "D", new(["2"]), "b", context);
+        clock.Advance(120);
+        var end = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal("completed", end.Status);
+        Assert.Equal("roster-rank", end.Picks[1].Reason);
+        Assert.Equal("1", end.Picks[1].PlayerId);
+    }
+
+    [Fact]
     public async Task PracticeConflictsAreVisibleAndAssignmentsAreExplicitAndExclusive()
     {
         var service = Signup();
@@ -221,10 +348,17 @@ public class PracticeSignupDraftTests
     }
 
     private PracticeSignupService Signup() => new(preferences, inventory.Object, memberships.Object, teams.Object, divisions.Object, fields.Object);
-    private DraftService Draft() => new(draft, memberships.Object, teams.Object);
+    private DraftService Draft(TimeProvider? clock = null) => new(draft, memberships.Object, teams.Object, clock);
     private static TableEntity Member(string role, string division, string team) => new("u", "league") { ["Role"] = role, ["Division"] = division, ["TeamId"] = team };
     private static TableEntity Team(string id) => new("p", id) { ["Name"] = id };
     private static FieldInventoryLiveRecordEntity Record(string id, string date, string start, string end, string division = "D") => new() { Id = id, FieldId = id, FieldName = id, Date = date, StartTime = start, EndTime = end, AssignedDivision = division, AvailabilityStatus = "available", UtilizationStatus = "not_used", SourceWorkbookUrl = "historical.xlsx" };
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset time = new(2027, 3, 1, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => time;
+        public void Advance(int seconds) => time = time.AddSeconds(seconds);
+    }
 
     private sealed class MemoryPreferences : IPracticeSignupRepository
     {
@@ -253,7 +387,7 @@ public class PracticeSignupDraftTests
         public async Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division)
         {
             await gate.WaitAsync();
-            var snapshot = (new DraftBoardState { Season = state.Season, Division = state.Division, Status = state.Status, TeamIds = state.TeamIds.ToList(), Picks = state.Picks.ToList(), RosterImportId = state.RosterImportId, Rounds = state.Rounds }, revision == 0 ? null : revision.ToString());
+            var snapshot = (JsonSerializer.Deserialize<DraftBoardState>(JsonSerializer.Serialize(state))!, revision == 0 ? null : revision.ToString());
             gate.Release();
             if (Gate && Interlocked.Increment(ref readers) <= 2) { if (readers == 2) simultaneous.SetResult(); await simultaneous.Task; }
             return snapshot;
@@ -268,5 +402,6 @@ public class PracticeSignupDraftTests
         public Task DeleteImportAsync(string league, string importId) { Players.Clear(); return Task.CompletedTask; }
         public Task<List<string>> PrioritiesAsync(string league, string season, string division, string user) => Task.FromResult(priorities.TryGetValue(user, out var result) ? result : []);
         public Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> value) { priorities[user] = value; return Task.CompletedTask; }
+        public Task<List<string>> PriorityUsersAsync(string league, string season, string division) => Task.FromResult(priorities.Keys.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList());
     }
 }

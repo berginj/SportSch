@@ -10,13 +10,13 @@ public record PracticeAssignment(string OptionId, string TeamId, string Division
 public record PracticeAssignmentRequest(string? TeamId, string? Division, string? OptionId, bool Remove = false);
 public record DraftPlayer(string PlayerId, string Name, int? Rank);
 public record DraftTeam(string TeamId, string Name);
-public record DraftPick(int Overall, int Round, int PickInRound, string TeamId, string? PlayerId, DateTimeOffset PickedAt, bool Skipped = false, string? Actor = null);
+public record DraftPick(int Overall, int Round, int PickInRound, string TeamId, string? PlayerId, DateTimeOffset PickedAt, bool Skipped = false, string? Actor = null, string Source = "manual", string? Reason = null);
 public record DraftSetup(List<string>? TeamIds, int? Rounds);
 public record DraftPickRequest(string? PlayerId, int? ExpectedPick);
 public record DraftControlRequest(string? Action, int? ExpectedPick);
 public record DraftPriorityRequest(List<string>? PlayerIds);
 public record DraftTurn(int Overall, int Round, int PickInRound, string TeamId);
-public record DraftView(string Season, string Division, string Status, List<DraftTeam> Teams, List<DraftTeam> AvailableTeams, List<DraftPlayer> Players, List<DraftPick> Picks, List<string> Priorities, int Rounds, DraftTurn? Current, DraftTurn? Next, string? CoachTeamId, bool CanManage);
+public record DraftView(string Season, string Division, string Status, List<DraftTeam> Teams, List<DraftTeam> AvailableTeams, List<DraftPlayer> Players, List<DraftPick> Picks, List<string> Priorities, int Rounds, DraftTurn? Current, DraftTurn? Next, string? CoachTeamId, bool CanManage, DateTimeOffset? TurnStartedAt = null, DateTimeOffset? TurnDeadline = null, int? RemainingSeconds = null, int TurnSeconds = 120, DateTimeOffset? ServerTime = null);
 public record ImportRowError(int Row, string Message);
 public record DraftImportResult(int Imported, List<ImportRowError> Errors);
 
@@ -29,4 +29,8 @@ public class DraftBoardState
     public List<DraftPick> Picks { get; set; } = [];
     public string RosterImportId { get; set; } = "";
     public int Rounds { get; set; } = 1;
+    public int TurnSeconds { get; set; } = 120;
+    public DateTimeOffset? TurnStartedAt { get; set; }
+    public DateTimeOffset? TurnDeadline { get; set; }
+    public long? RemainingMilliseconds { get; set; }
 }

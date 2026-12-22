@@ -15,6 +15,7 @@ public interface IDraftRepository
     Task DeleteImportAsync(string league, string importId);
     Task<List<string>> PrioritiesAsync(string league, string season, string division, string user);
     Task SavePrioritiesAsync(string league, string season, string division, string user, List<string> priorities);
+    Task<List<string>> PriorityUsersAsync(string league, string season, string division);
 }
 
 public sealed class DraftRepository(TableServiceClient tables) : IDraftRepository
@@ -90,6 +91,18 @@ public sealed class DraftRepository(TableServiceClient tables) : IDraftRepositor
             row[index++ == 0 ? "Data" : $"Data{index - 1}"] = JsonSerializer.Serialize(group);
         if (index == 0) row["Data"] = "[]";
         await table.UpsertEntityAsync(row, TableUpdateMode.Replace);
+    }
+
+    public async Task<List<string>> PriorityUsersAsync(string league, string season, string division)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.DraftPriorities);
+        var prefix = Constants.Pk.DraftPriorities(league, season, division, "");
+        var filter = $"PartitionKey ge '{ApiGuards.EscapeOData(prefix)}' and PartitionKey lt '{ApiGuards.EscapeOData(prefix + "\uffff")}'";
+        var users = new List<(string User, DateTimeOffset Updated)>();
+        await foreach (var row in table.QueryAsync<TableEntity>(filter: filter))
+            if (row.PartitionKey.StartsWith(prefix, StringComparison.Ordinal) && row.PartitionKey.Length > prefix.Length)
+                users.Add((row.PartitionKey[prefix.Length..], row.Timestamp ?? DateTimeOffset.MinValue));
+        return users.OrderByDescending(x => x.Updated).ThenBy(x => x.User, StringComparer.OrdinalIgnoreCase).Select(x => x.User).ToList();
     }
 
     public async Task DeleteImportAsync(string league, string importId)
