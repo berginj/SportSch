@@ -1,50 +1,34 @@
-# GameSwap / SportsScheduler
+# SportSch
 
-GameSwap / SportsScheduler is an authenticated league operations tool for youth sports scheduling.
+**SportSch** is the repository for **Sports Scheduler**, an authenticated scheduling app for youth sports leagues. **GameSwap** is the name used in the code and storage tables for the same app.
 
-It includes:
-- a React + Vite frontend at the repo root
-- an Azure Functions isolated backend in `api/`
-- Azure Table Storage for leagues, memberships, fields, slots, slot requests, events, and scheduling data
+## Current status
 
-## Product Boundary
-- Authenticated league-member tool first
-- `CalendarPage` is the canonical schedule surface
-- Game acceptance is immediate confirm
-- Practice requests remain a separate commissioner-reviewed workflow
-- Public slot browsing is not part of the current product
-- External calendar subscription-link flows are not part of the current product
+The app is deployed on Azure Static Web Apps with a React + Vite frontend, a .NET 8 Azure Functions backend, and Azure Table Storage. Schedules are for signed-in league members; there is no public slot browsing or external calendar subscription.
 
-## Roles
-- `LeagueAdmin`: league setup, scheduling, access approval, practice portal configuration
-- `Coach`: offer slots, accept open game opportunities, manage team-facing schedule workflows
-- `Viewer`: read-only schedule access
-- `Global admin`: cross-league administration and oversight
+- **Calendar and scheduling:** Build season schedules, view league games and practices, and offer or accept game slots with immediate confirmation. Practice requests use a separate commissioner-reviewed workflow.
+- **Schedule exports:** Calendar CSV defaults to SportsEngine. GameChanger organization-import CSV is opt-in for a division or one team. It's a file export, not a live sync.
+- **Preseason practice preferences:** Coaches rank predicted weekly practice slots before the season. Preferences do not reserve space; final assignments follow confirmation of the county field schedule.
+- **Commissioner-led snake draft:** A live board shows picks and a configurable turn clock (two minutes by default, three for the first round). When time expires, the system auto-picks an eligible player using coach priorities and roster rankings. Draft controls include grade balance, an evaluated-players-first rule, coach-child and sibling placements, undo, and a random draft-order lottery before the draft starts.
 
-## Canonical Rules
-- League-scoped UI calls send `x-league-id` from `localStorage.gameswap_leagueId`
-- Standard API response envelope is `{ "data": ... }` or `{ "error": { "code": "...", "message": "..." } }`
-- Fields use canonical storage key `FIELD|{leagueId}|{parkCode}` and `FieldName`
-- Slots use canonical storage key `SLOT|{leagueId}|{division}`
-- Slot requests use canonical storage key `SLOTREQ|{leagueId}|{division}|{slotId}`
-- Division DTOs use `code`, `name`, and `isActive`
-- Practice portal one-off enablement is division-scoped
+![Live snake draft board showing alternating rounds, an automatic pick, a skipped turn, and the team on the clock](docs/screenshots/draft-board.png)
 
-## Repo Layout
-- UI: repo root
-- API: `api/`
-- Tests: `src/__tests__/` and `api/GameSwap.Tests/`
+*Draft board shown with synthetic test data.*
 
-## Source Of Truth Docs
-- [docs/contract.md](docs/contract.md): current API/UI/storage contract
-- [docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md](docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md): game slot workflow behavior
-- [docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md](docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md): practice workflow behavior
-- [docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md](docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md): scheduling engine behavior
-- [docs/scheduling.md](docs/scheduling.md): scheduling operations and exports
+## Repository layout
 
-## Roadmap / Research Docs
-These are planning inputs, not current contract:
-- [docs/ui-improvement-plan.md](docs/ui-improvement-plan.md)
+- Frontend: [`src/`](src/)
+- API: [`api/`](api/)
+- Tests: [`src/__tests__/`](src/__tests__/), [`api/GameSwap.Tests/`](api/GameSwap.Tests/), and [`e2e/`](e2e/)
+
+## Documentation
+
+- [API, UI, and storage contract](docs/contract.md)
+- [Game slot lifecycle](docs/SLOT_LIFECYCLE_BEHAVIORAL_CONTRACT.md)
+- [Practice requests and claims](docs/PRACTICE_REQUESTS_AND_CLAIMS_BEHAVIORAL_CONTRACT.md)
+- [Preseason practice preferences and player draft](docs/practice-space-workflow.md)
+- [Scheduling engine contract](docs/SCHEDULING_ENGINE_BEHAVIORAL_CONTRACT.md) and [scheduling and export guide](docs/scheduling.md)
+- [UI improvement plan](docs/ui-improvement-plan.md) (research, not current behavior)
 
 ## Development
 - Use Node.js >= 22.12.0 (`.nvmrc` pins 22.24.0 for Azure Oryx compatibility), .NET 8, and Azure Functions Core Tools v4. Run `npm ci`.
@@ -57,3 +41,7 @@ These are planning inputs, not current contract:
 - Browser tests: `npm run test:e2e` (starts its own isolated Functions host and Azurite).
 
 When behavior changes, update backend, frontend, and the contract docs together.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
