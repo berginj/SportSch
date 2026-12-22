@@ -21,4 +21,18 @@
 .draft-preferences legend { font-weight: 700; margin-bottom: 6px; }
 .draft-preferences label { display: flex; align-items: center; gap: 6px; }
 .draft-rules { display: grid; gap: 6px; }
-.draft-warning { display: block; color: var(--warning, var(--text)); font-weight: 700; }
+.draft-warning { display: block; color: var(--status-open-text, var(--text)); font-weight: 700; }
+.draft-page { min-width: 0; }
+.draft-page .card__header { align-items: flex-start; }
+.draft-columns { overflow-wrap: anywhere; font: inherit; }
+.draft-clock { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.draft-checks label, .draft-check { display: flex; align-items: center; gap: 8px; }
+.draft-checks label { min-height: 36px; }
+.draft-setup-fields { display: grid; gap: 12px 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.draft-setup-fields > * { min-width: 0; }
+.draft-setup-fields .draft-check { align-self: center; min-height: 44px; }
+.draft-undo { align-items: end; }
+@media (max-width: 640px) {
+  .draft-setup-fields { grid-template-columns: minmax(0, 1fr); }
+  .draft-undo { align-items: stretch; flex-direction: column; }
+}

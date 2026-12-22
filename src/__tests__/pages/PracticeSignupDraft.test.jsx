@@ -283,4 +283,64 @@ describe("practice signup and draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo last pick" }));
     await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/control"), expect.objectContaining({ body: JSON.stringify({ action: "undo", expectedPick: 1, reason: "incorrect" }) })));
   });
+
+  it("keeps tier input editable and blocks starting until setup changes are saved", async () => {
+    const board = { ...draft, status: "setup", current: null, next: null, availableTeams: draft.teams, rules: { turnSeconds: 120, firstRoundSeconds: 180, gradeBalance: true, evaluationGate: true } };
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (opts?.method === "PUT") return Promise.resolve({ ...board, rules: JSON.parse(opts.body).rules });
+      return Promise.resolve(board);
+    });
+    render(<DraftPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "LeagueAdmin" }] }} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    await screen.findByRole("option", { name: "Division D" });
+    fireEvent.change(screen.getByLabelText("Division"), { target: { value: "D" } });
+    const start = await screen.findByRole("button", { name: "Start draft" });
+    expect(start).toBeEnabled();
+    const caps = screen.getByLabelText("Tier caps per team (A=2,B=3)");
+    fireEvent.change(caps, { target: { value: "A=2," } });
+    expect(caps).toHaveValue("A=2,");
+    expect(start).toBeDisabled();
+    expect(screen.getByText("Save your order and rules before starting the draft.")).toBeInTheDocument();
+    fireEvent.change(caps, { target: { value: "A=2,B=3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save order and rules" }));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft?"), expect.objectContaining({ method: "PUT", body: expect.stringContaining('"tierCaps":{"A":2,"B":3}') })));
+    expect(start).toBeEnabled();
+  });
+
+  it("does not fabricate a live clock and hides commissioner pick controls", async () => {
+    api.apiFetch.mockImplementation(path => path === "/api/divisions" ? Promise.resolve([{ code: "D", name: "Division D" }]) : Promise.resolve(draft));
+    render(<DraftPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "LeagueAdmin" }] }} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    await screen.findByRole("option", { name: "Division D" });
+    fireEvent.change(screen.getByLabelText("Division"), { target: { value: "D" } });
+    expect(await screen.findByText("Waiting for server clock")).toBeInTheDocument();
+    expect(screen.queryByText("2:00")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pick", exact: true })).not.toBeInTheDocument();
+  });
+
+  it("preserves unsaved setup changes during a roster import and labels the paused board pick", async () => {
+    const board = { ...draft, status: "setup", current: null, next: null, availableTeams: draft.teams, rules: { turnSeconds: 120 } };
+    api.apiFetch.mockImplementation((path) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (path.includes("/draft/roster")) return Promise.resolve({ imported: 2, errors: [] });
+      return Promise.resolve(board);
+    });
+    const { unmount } = render(<DraftPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "LeagueAdmin" }] }} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    await screen.findByRole("option", { name: "Division D" });
+    fireEvent.change(screen.getByLabelText("Division"), { target: { value: "D" } });
+    await screen.findByRole("button", { name: "Start draft" });
+    fireEvent.change(screen.getByLabelText("Tier caps per team (A=2,B=3)"), { target: { value: "A=2," } });
+    fireEvent.change(screen.getByLabelText("Roster file"), { target: { files: [new File(["playerId,name"], "roster.csv", { type: "text/csv" })] } });
+    fireEvent.click(screen.getByRole("button", { name: "Import roster" }));
+    expect(await screen.findByText("2 players imported.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Tier caps per team (A=2,B=3)")).toHaveValue("A=2,");
+    unmount();
+    api.apiFetch.mockImplementation(path => path === "/api/divisions" ? Promise.resolve([{ code: "D", name: "Division D" }]) : Promise.resolve({ ...draft, status: "paused", remainingSeconds: 75 }));
+    render(<DraftPage leagueId="league" me={me} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    expect(await screen.findByText("Current pick · paused")).toBeInTheDocument();
+    expect(screen.getByRole("table").rows[1].cells[1]).toHaveAttribute("aria-label", expect.stringContaining("current pick, paused"));
+  });
 });

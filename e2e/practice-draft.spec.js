@@ -188,3 +188,38 @@ test("draft board remains scrollable within its region and shows snake rounds an
   await expect(grid.locator("tbody tr").nth(0).locator("td").nth(2)).toHaveClass(/draft-grid__clock/);
   await capture(page, "draft-board-grid-live", testInfo.project.name);
 });
+
+test("commissioner and coach draft states stay usable across viewport widths", async ({ page, context }, testInfo) => {
+  await context.addInitScript(() => localStorage.setItem("gameswap_leagueId", "league"));
+  const me = { userId: "admin", email: "admin@example.test", memberships: [{ leagueId: "league", role: "LeagueAdmin" }] };
+  const teams = ["A", "B", "C", "D"].map(teamId => ({ teamId, name: `Team ${teamId}` }));
+  const players = [{ playerId: "1", name: "A player with a longer name for layout checks", grade: "4", evaluated: true, evaluationRank: 1, tier: "A" }, { playerId: "2", name: "Two", grade: "5", tier: "B" }];
+  let board = { season: "Spring", division: "D", status: "setup", teams, availableTeams: teams, players, picks: [], priorities: [], rounds: 2, current: null, next: null, rules: { gradeBalance: true, evaluationGate: true, turnSeconds: 120, firstRoundSeconds: 180, tierCaps: { A: 2 } } };
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === "/api/me" ? me : path === "/api/divisions" ? [{ code: "D", name: "Division D" }] : path === "/api/draft" ? board : [];
+    return route.fulfill({ json: { data } });
+  });
+  await page.goto("/?draftSeason=Spring&draftDivision=D#draft");
+  await expect(page.getByRole("heading", { name: "Commissioner setup" })).toBeVisible();
+  for (const width of [360, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await page.evaluate(() => [...document.querySelectorAll("body *")].filter(el => el.getBoundingClientRect().right > window.innerWidth + 1 && getComputedStyle(el).position !== "fixed" && !el.closest(".draft-grid-scroll")).map(el => `${el.tagName}.${el.className}`).slice(0, 8));
+    expect(overflow, `Page overflow at ${width}px`).toEqual([]);
+    if (width === 360) await capture(page, "draft-polish-setup", `${testInfo.project.name}-${width}`);
+  }
+  await page.setViewportSize({ width: testInfo.project.name === "chromium" ? 1280 : 393, height: 900 });
+  await capture(page, "draft-polish-setup", testInfo.project.name);
+  await expect(page.getByRole("button", { name: "Pick", exact: true })).toHaveCount(0);
+  board = { ...board, status: "paused", current: { overall: 1, round: 1, teamId: "A" }, remainingSeconds: 75, picks: [{ overall: 2, round: 1, teamId: "B", playerId: "1", source: "placement", reason: "head: coach child" }] };
+  await page.reload();
+  await expect(page.getByText("Clock paused:")).toBeVisible();
+  await expect(page.getByText("Current pick (paused):")).toBeVisible();
+  await expect(page.getByText("1:15")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume draft" })).toBeVisible();
+  await capture(page, "draft-polish-paused", testInfo.project.name);
+  board = { ...board, status: "completed", current: null, remainingSeconds: null };
+  await page.reload();
+  await expect(page.getByText("Draft completed.")).toBeVisible();
+  await capture(page, "draft-polish-completed", testInfo.project.name);
+});
