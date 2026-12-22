@@ -155,8 +155,8 @@ test("draft board remains scrollable within its region and shows snake rounds an
   await context.addInitScript(() => localStorage.setItem("gameswap_leagueId", "league"));
   const me = { userId: "coach", email: "coach@example.test", memberships: [{ leagueId: "league", role: "Coach", team: { division: "D", teamId: "A" } }] };
   const teams = ["A", "B", "C", "D"].map(teamId => ({ teamId, name: `Team ${teamId}` }));
-  const players = [{ playerId: "1", name: "One", rank: 1, school: "West", position: "Pitcher" }, { playerId: "2", name: "Two", rank: 2, school: "East", position: "Catcher" }];
-  let board = { season: "Spring", division: "D", status: "active", teams, availableTeams: [], players, picks: [{ overall: 1, round: 1, pickInRound: 1, teamId: "A", playerId: "1", source: "timeout", reason: "school-position" }], priorities: [], preferredSchools: [], preferredPositions: [], rounds: 3, current: { overall: 2, round: 1, pickInRound: 2, teamId: "B" }, next: { overall: 3, round: 1, pickInRound: 3, teamId: "C" }, coachTeamId: "A", canManage: false };
+  const players = [{ playerId: "1", name: "One", rank: 1, school: "West", position: "Pitcher", grade: "4", evaluated: true, evaluationRank: 1, tier: "A", unavailableNight: "Mon" }, { playerId: "2", name: "Two", rank: 2, school: "East", position: "Catcher", grade: "5", evaluated: false, tier: "B" }];
+  let board = { season: "Spring", division: "D", status: "active", teams, availableTeams: [], players, picks: [{ overall: 1, round: 1, pickInRound: 1, teamId: "A", playerId: "1", source: "timeout", reason: "school-position" }], priorities: [], preferredSchools: [], preferredPositions: [], rounds: 3, current: { overall: 2, round: 1, pickInRound: 2, teamId: "B" }, next: { overall: 3, round: 1, pickInRound: 3, teamId: "C" }, coachTeamId: "A", canManage: false, rules: { gradeBalance: true, evaluationGate: true, tierCaps: { A: 2 }, turnSeconds: 120, firstRoundSeconds: 180 }, gradeCounts: { "4": 3, "5": 2 }, gradeCaps: { "4": 2, "5": 1 }, practiceNights: { A: "Mon" } };
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
     const data = path === "/api/me" ? me : path === "/api/divisions" ? [{ code: "D", name: "Division D" }] : path === "/api/draft" ? board : [];
@@ -167,6 +167,8 @@ test("draft board remains scrollable within its region and shows snake rounds an
   await expect(grid).toBeVisible();
   await expect(grid.locator("tbody tr")).toHaveCount(3);
   await expect(grid.locator("tbody tr").nth(0).locator("td").nth(0)).toContainText("West · Pitcher");
+  await expect(grid.locator("tbody tr").nth(0).locator("td").nth(0)).toContainText("Grade 4");
+  await expect(page.getByText("Warning: your assigned or top-preferred practice night is Mon.")).toBeVisible();
   await expect(grid.locator("tbody tr").nth(0).locator("td").nth(0)).toHaveClass(/draft-grid__latest/);
   await expect(grid.locator("tbody tr").nth(0).locator("td").nth(1)).toHaveClass(/draft-grid__clock/);
   await expect(grid.locator("tbody tr").nth(1).locator("td").nth(0)).toContainText("#8");

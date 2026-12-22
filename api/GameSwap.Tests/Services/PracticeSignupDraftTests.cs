@@ -210,8 +210,8 @@ public class PracticeSignupDraftTests
         await service.PrioritiesAsync("Spring", "D", new(["3", "2"]), "a", context);
         var start = await service.StartAsync("Spring", "D", "admin", context);
         Assert.Equal(120, start.TurnSeconds);
-        Assert.Equal(clock.GetUtcNow().AddSeconds(120), start.TurnDeadline);
-        clock.Advance(120);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(180), start.TurnDeadline);
+        clock.Advance(180);
         var timeout = await service.GetAsync("Spring", "D", "b", context);
         var first = Assert.Single(timeout.Picks);
         Assert.Equal("3", first.PlayerId);
@@ -221,7 +221,7 @@ public class PracticeSignupDraftTests
         Assert.Equal(start.TurnDeadline, first.PickedAt);
         Assert.Empty(timeout.Priorities);
         Assert.Contains("timeout", await service.ExportAsync("Spring", "D", "A", "a", context));
-        clock.Advance(120);
+        clock.Advance(180);
         var next = await service.GetAsync("Spring", "D", "admin", context);
         Assert.Equal("1", next.Picks[1].PlayerId);
         Assert.Equal("roster-rank", next.Picks[1].Reason);
@@ -250,7 +250,7 @@ public class PracticeSignupDraftTests
         Assert.Equal("completed", end.Status);
         Assert.Equal(new[] { "A", "B", "C", "C", "B", "A" }, end.Picks.Select(p => p.TeamId));
         Assert.Equal(new[] { "1", "2", "3", "4", "5", "6" }, end.Picks.Select(p => p.PlayerId));
-        for (var i = 0; i < end.Picks.Count; i++) Assert.Equal(start.TurnDeadline!.Value.AddSeconds(i * 120), end.Picks[i].PickedAt);
+        for (var i = 0; i < end.Picks.Count; i++) Assert.Equal(start.TurnDeadline!.Value.AddSeconds(i < 3 ? i * 180 : 360 + (i - 2) * 120), end.Picks[i].PickedAt);
         Assert.All(end.Picks, p => { Assert.Equal("timeout", p.Source); Assert.Equal("roster-rank", p.Reason); });
         Assert.Equal(6, (await service.GetAsync("Spring", "D", "admin", context)).Picks.Count);
     }
@@ -265,13 +265,13 @@ public class PracticeSignupDraftTests
         await service.StartAsync("Spring", "D", "admin", context);
         clock.Advance(45);
         var paused = await service.ControlAsync("Spring", "D", new("pause", null), "admin", context);
-        Assert.Equal(75, paused.RemainingSeconds);
+        Assert.Equal(135, paused.RemainingSeconds);
         Assert.Null(paused.TurnDeadline);
         clock.Advance(1000);
         Assert.Empty((await service.GetAsync("Spring", "D", "admin", context)).Picks);
         var resumed = await service.ControlAsync("Spring", "D", new("resume", null), "admin", context);
-        Assert.Equal(clock.GetUtcNow().AddSeconds(75), resumed.TurnDeadline);
-        clock.Advance(74);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(135), resumed.TurnDeadline);
+        clock.Advance(134);
         Assert.Empty((await service.GetAsync("Spring", "D", "a", context)).Picks);
         clock.Advance(1);
         var pick = (await service.GetAsync("Spring", "D", "a", context)).Picks.Single();
@@ -288,7 +288,7 @@ public class PracticeSignupDraftTests
         await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name\n1,One\n2,Two"), "admin", context);
         await service.PrioritiesAsync("Spring", "D", new(["2"]), "a", context);
         await service.StartAsync("Spring", "D", "admin", context);
-        clock.Advance(120);
+        clock.Advance(180);
         draft.Gate = true;
         var manual = service.PickAsync("Spring", "D", new("1", 1), "a", context);
         var read = service.GetAsync("Spring", "D", "b", context);
@@ -314,12 +314,12 @@ public class PracticeSignupDraftTests
         legacy.TurnDeadline = null;
         await draft.SaveAsync("league", "Spring", "D", legacy, etag);
         var board = await service.GetAsync("Spring", "D", "admin", context);
-        Assert.Equal(clock.GetUtcNow().AddSeconds(120), board.TurnDeadline);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(180), board.TurnDeadline);
         await service.PrioritiesAsync("Spring", "D", new([]), "a", context);
-        clock.Advance(120);
+        clock.Advance(180);
         Assert.Equal("2", (await service.GetAsync("Spring", "D", "admin", context)).Picks.Single().PlayerId);
         await service.PrioritiesAsync("Spring", "D", new(["2"]), "b", context);
-        clock.Advance(120);
+        clock.Advance(180);
         var end = await service.GetAsync("Spring", "D", "admin", context);
         Assert.Equal("completed", end.Status);
         Assert.Equal("roster-rank", end.Picks[1].Reason);
@@ -349,7 +349,7 @@ public class PracticeSignupDraftTests
         Assert.Equal(schools.Select(x => x.Trim()).ToList(), own.PreferredSchools);
         Assert.Equal(positions.Select(x => x.Trim().Equals("PITCHER") ? "Pitcher" : x.Trim()).ToList(), own.PreferredPositions);
         await service.StartAsync("Spring", "D", "admin", context);
-        clock.Advance(120);
+        clock.Advance(180);
         var board = await service.GetAsync("Spring", "D", "admin", context);
         Assert.Equal(expected, board.Picks.Single().PlayerId);
         Assert.Equal(reason, board.Picks.Single().Reason);
@@ -411,6 +411,163 @@ public class PracticeSignupDraftTests
         Assert.Equal("B", (await service.GetAsync("Spring 2026", "admin", context)).Assignments.Single().TeamId);
     }
 
+    [Fact]
+    public async Task GradeCapsUseCeilingPoolRatioAndRemainFeasibleForACompleteDraft()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring", "D", new(["A","B","C"], 2, new(GradeBalance: true)), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,grade\n1,One,4\n2,Two,4\n3,Three,4\n4,Four,4\n5,Five,5\n6,Six,5"), "admin", context);
+        var view = await service.StartAsync("Spring", "D", "admin", context);
+        Assert.Equal(2, view.GradeCaps!["4"]); Assert.Equal(1, view.GradeCaps!["5"]);
+        await service.PickAsync("Spring", "D", new("1",1), "a", context);
+        await service.PickAsync("Spring", "D", new("2",2), "b", context);
+        await service.PickAsync("Spring", "D", new("3",3), "c", context);
+        await service.PickAsync("Spring", "D", new("4",4), "c", context);
+        await service.PickAsync("Spring", "D", new("5",5), "b", context);
+        var end = await service.PickAsync("Spring", "D", new("6",6), "a", context);
+        Assert.Equal("completed", end.Status);
+        Assert.All(end.Teams, t => Assert.True(end.Picks.Where(p => p.TeamId == t.TeamId && p.PlayerId is "5" or "6").Count() <= 1));
+        Assert.All(end.Teams, t => Assert.True(end.Picks.Where(p => p.TeamId == t.TeamId && p.PlayerId is "1" or "2" or "3" or "4").Count() <= 2));
+    }
+
+    [Fact]
+    public async Task EvaluationGateCapsAndFallbackApplyToManualAndTimeout()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring", "D", new(["A","B"], 2, new(GradeBalance: true, EvaluationGate: true, TierCaps: new() { ["A"]=1 })), "admin", context);
+        await service.ImportAsync("Spring", "D", "roster.csv", Encoding.UTF8.GetBytes("playerId,name,grade,evaluated,evaluationRank,tier\n1,One,4,true,1,A\n2,Two,4,true,2,A\n3,Three,5,false,,B\n4,Four,5,false,,B"), "admin", context);
+        await service.StartAsync("Spring", "D", "admin", context);
+        var gate = await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PickAsync("Spring","D",new("3",1),"a",context));
+        Assert.Contains("Evaluated", gate.Message);
+        await service.PickAsync("Spring","D",new("1",1),"a",context);
+        await service.PickAsync("Spring","D",new("2",2),"b",context);
+        await service.PickAsync("Spring","D",new("3",3),"b",context);
+        clock.Advance(180);
+        var end = await service.GetAsync("Spring", "D", "admin", context);
+        Assert.Equal("4", end.Picks.Last().PlayerId);
+        Assert.Equal("roster-rank", end.Picks.Last().Reason);
+        var other = await service.ExportAsync("Spring","D","A","a",context);
+        Assert.Contains("evaluationRank", other);
+    }
+
+    [Fact]
+    public async Task EvaluationFallbackIsExplicitAndAutoPicksUseEvaluationRank()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring","D",new(["A","B"],2,new(GradeBalance:true,EvaluationGate:true,TierCaps:new() {["A"]=2})), "admin",context);
+        await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,grade,evaluated,evaluationRank,tier,rank\n1,One,4,true,3,A,1\n2,Two,4,true,1,A,4\n3,Three,4,true,2,A,3\n4,Four,5,false,,B,2"),"admin",context);
+        await service.StartAsync("Spring","D","admin",context);
+        await service.PickAsync("Spring","D",new("2",1),"a",context);
+        await service.PickAsync("Spring","D",new("3",2),"b",context);
+        await service.PickAsync("Spring","D",new("1",3),"b",context);
+        await service.PrioritiesAsync("Spring","D",new(["1"]), "a",context);
+        clock.Advance(180);
+        var end = await service.GetAsync("Spring","D","admin",context);
+        Assert.Equal("completed",end.Status);
+        Assert.Equal("4",end.Picks.Last().PlayerId);
+        Assert.Equal("roster-rank",end.Picks.Last().Reason);
+    }
+
+    [Fact]
+    public async Task EvaluationRankPrecedesRosterRankForTimeoutAndOrdinalIdBreaksTies()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring","D",new(["A","B"],1,new(EvaluationGate:true)), "admin",context);
+        await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,rank,evaluated,evaluationRank\nZ,Zed,1,true,2\nB,Bee,2,true,1\nA,Aye,3,true,1"),"admin",context);
+        await service.StartAsync("Spring","D","admin",context);
+        clock.Advance(180);
+        Assert.Equal("A",(await service.GetAsync("Spring","D","admin",context)).Picks.Single().PlayerId);
+    }
+
+    [Fact]
+    public async Task NoLegalEvaluatedPlayerAllowsExactlyOneNonEvaluatedFallbackAndTierCapsBlockManual()
+    {
+        var clock = new ManualClock();
+        var service = Draft(clock);
+        await service.ConfigureAsync("Spring","D",new(["A","B"],2,new(EvaluationGate:true,TierCaps:new() {["A"]=1})), "admin",context);
+        await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,evaluated,evaluationRank,tier\n1,One,true,1,A\n2,Two,true,2,A\n3,Three,false,,B\n4,Four,false,,B"),"admin",context);
+        await service.StartAsync("Spring","D","admin",context);
+        await service.PickAsync("Spring","D",new("1",1),"a",context);
+        await service.PickAsync("Spring","D",new("2",2),"b",context);
+        await service.PickAsync("Spring","D",new("3",3),"b",context);
+        clock.Advance(120);
+        var end = await service.GetAsync("Spring","D","admin",context);
+        Assert.Equal("4",end.Picks.Last().PlayerId);
+        Assert.Equal("roster-rank",end.Picks.Last().Reason);
+        draft.Reset();
+        var separate = Draft();
+        await separate.ConfigureAsync("Other","D",new(["A","B"],1,new(EvaluationGate:true,TierCaps:new() {["A"]=0})), "admin",context);
+        await separate.ImportAsync("Other","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,evaluated,tier\n1,One,true,A\n2,Two,false,B"),"admin",context);
+        await separate.StartAsync("Other","D","admin",context);
+        var fallback = await separate.PickAsync("Other","D",new("2",1),"a",context);
+        Assert.Equal("evaluation-fallback",fallback.Picks.Single().Reason);
+        Assert.Contains("evaluation-fallback",await separate.ExportAsync("Other","D","A","a",context));
+    }
+
+    [Fact]
+    public async Task PlacementCostSiblingsUndoAndLotteryAreAuditable()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring","D",new(["A","B"],3,new(PlacementRound:2, AllowAssistantChild:true)), "admin",context);
+        await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,siblingGroup,coachChildOfTeam\n1,One,family,A\n2,Two,family,\n3,Three,,\n4,Four,,\n5,Five,,\n6,Six,,"),"admin",context);
+        var lottery = await service.ControlAsync("Spring","D",new("lottery"),"admin",context);
+        Assert.Equal("lottery",lottery.Audit!.Single().Action);
+        Assert.Equal(2,lottery.Teams.Count);
+        await service.ConfigureAsync("Spring","D",new(["A","B"],3,new(PlacementRound:2,AllowAssistantChild:true)),"admin",context);
+        var placed = await service.PlaceAsync("Spring","D",new("A","1","Head coach child"),"admin",context);
+        Assert.Equal(4,placed.Picks[0].Overall);
+        Assert.Equal(5,placed.Picks[1].Overall);
+        Assert.Equal("sibling",placed.Picks[1].Source);
+        Assert.Equal("1",placed.Picks[1].SiblingOf);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.PlaceAsync("Spring","D",new("A","3","Assistant",2,"assistant"),"admin",context));
+        await service.ControlAsync("Spring","D",new("undo",Reason:"correct placement"),"admin",context);
+        Assert.Empty((await service.GetAsync("Spring","D","admin",context)).Picks);
+        await service.PlaceAsync("Spring","D",new("A","1","Head coach child"),"admin",context);
+        await service.StartAsync("Spring","D","admin",context);
+        var picked = await service.PickAsync("Spring","D",new("3",1),"a",context);
+        Assert.Equal(2,picked.Current!.Overall);
+        var undo = await service.ControlAsync("Spring","D",new("undo",1,"wrong player"),"admin",context);
+        Assert.Equal(1,undo.Current!.Overall);
+        Assert.DoesNotContain(undo.Picks,p => p.PlayerId == "3");
+        Assert.Contains(undo.Audit!,a => a.Action == "undo" && a.Reason == "wrong player");
+    }
+
+    [Fact]
+    public async Task ReorderingSetupRemapsPlacementAndSiblingSlotsToTheirTeam()
+    {
+        var service = Draft();
+        await service.ConfigureAsync("Spring","D",new(["A","B"],3,new(PlacementRound:2)), "admin",context);
+        await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,siblingGroup\n1,One,family\n2,Two,family\n3,Three,\n4,Four,\n5,Five,\n6,Six,"),"admin",context);
+        await service.PlaceAsync("Spring","D",new("A","1","coach child"),"admin",context);
+        var order = await service.ConfigureAsync("Spring","D",new(["B","A"],3,new(PlacementRound:2)),"admin",context);
+        Assert.Equal(3,order.Picks[0].Overall);
+        Assert.Equal(6,order.Picks[1].Overall);
+        Assert.All(order.Picks,p => Assert.Equal("A",p.TeamId));
+        Assert.Equal(1,(await service.StartAsync("Spring","D","admin",context)).Current!.Overall);
+    }
+
+    [Fact]
+    public async Task ImportsOptionalFairnessMetadataAndWarnsOnAssignedOrTopPreferredNight()
+    {
+        var service = Draft();
+        var bad = await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,grade,evaluated,evaluationRank,tier,unavailableNight\n1,One,6,maybe,0,,\"Mon,Tue\""),"admin",context);
+        Assert.True(bad.Errors.Count >= 4);
+        var good = await service.ImportAsync("Spring","D","roster.csv",Encoding.UTF8.GetBytes("playerId,name,grade,evaluated,evaluationRank,tier,unavailableNight\n1,One,4th,true,1,A,Monday\n2,Two,5,false,,B,Sunday"),"admin",context);
+        Assert.Equal(2,good.Imported);
+        Assert.Equal("4",draft.Players[0].Grade); Assert.Equal("Mon",draft.Players[0].UnavailableNight);
+        await preferences.SaveAsync("league","Spring",new("A","A","D",["predicted|field|2027-03-15|540"],DateTimeOffset.UtcNow,"a"));
+        await preferences.SaveAsync("league","Spring",new("B","B","D",["predicted|field|2027-03-16|540"],DateTimeOffset.UtcNow,"b"));
+        var coach = await service.GetAsync("Spring","D","a",context);
+        Assert.Equal("Mon",coach.PracticeNights!["A"]); Assert.False(coach.PracticeNights.ContainsKey("B"));
+        var admin = await service.GetAsync("Spring","D","admin",context);
+        Assert.Equal("Tue",admin.PracticeNights!["B"]);
+        Assert.True(await preferences.SaveAssignmentsAsync("league","Spring",[new("predicted|field|2027-03-17|540","A","D","admin",DateTimeOffset.UtcNow)],null));
+        Assert.Equal("Wed",(await service.GetAsync("Spring","D","a",context)).PracticeNights!["A"]);
+    }
+
     private static void Write(ZipArchive archive, string path, string content)
     {
         using var writer = new StreamWriter(archive.CreateEntry(path).Open());
@@ -418,7 +575,7 @@ public class PracticeSignupDraftTests
     }
 
     private PracticeSignupService Signup() => new(preferences, inventory.Object, memberships.Object, teams.Object, divisions.Object, fields.Object);
-    private DraftService Draft(TimeProvider? clock = null) => new(draft, memberships.Object, teams.Object, clock);
+    private DraftService Draft(TimeProvider? clock = null) => new(draft, memberships.Object, teams.Object, clock, preferences);
     private static TableEntity Member(string role, string division, string team) => new("u", "league") { ["Role"] = role, ["Division"] = division, ["TeamId"] = team };
     private static TableEntity Team(string id) => new("p", id) { ["Name"] = id };
     private static FieldInventoryLiveRecordEntity Record(string id, string date, string start, string end, string division = "D") => new() { Id = id, FieldId = id, FieldName = id, Date = date, StartTime = start, EndTime = end, AssignedDivision = division, AvailabilityStatus = "available", UtilizationStatus = "not_used", SourceWorkbookUrl = "historical.xlsx" };
@@ -455,6 +612,7 @@ public class PracticeSignupDraftTests
         private readonly Dictionary<string, List<string>> priorities = new();
         private readonly Dictionary<string, DraftCoachPreferences> coachPreferences = new();
         private int revision;
+        public void Reset() { state = new(); Players.Clear(); priorities.Clear(); coachPreferences.Clear(); revision = 0; }
         public async Task<(DraftBoardState State, string? ETag)> GetAsync(string league, string season, string division)
         {
             await gate.WaitAsync();

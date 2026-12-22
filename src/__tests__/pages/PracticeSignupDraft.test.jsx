@@ -257,4 +257,30 @@ describe("practice signup and draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save personal priorities" }));
     await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/priorities"), expect.objectContaining({ body: JSON.stringify({ playerIds: [], schools: ["West"], positions: ["Pitcher"] }) })));
   });
+
+  it("shows fairness, unavailable-night warning and commissioner placement/undo controls", async () => {
+    const board = { ...draft, status: "setup", current: null, next: null, rules: { gradeBalance: true, evaluationGate: true, turnSeconds: 120, firstRoundSeconds: 180, tierCaps: { A: 2 } }, gradeCaps: { "4": 2, "5": 1 }, gradeCounts: { "4": 3, "5": 2 }, practiceNights: { A: "Mon" }, players: [{ playerId: "1", name: "One", grade: "4", evaluated: true, evaluationRank: 1, tier: "A", unavailableNight: "Mon" }], picks: [{ overall: 1, round: 1, teamId: "A", playerId: "1", source: "placement", reason: "head: coach child" }] };
+    api.apiFetch.mockImplementation((path, opts) => {
+      if (path === "/api/divisions") return Promise.resolve([{ code: "D", name: "Division D" }]);
+      if (opts?.method === "POST") return Promise.resolve(board);
+      return Promise.resolve(board);
+    });
+    const { unmount } = render(<DraftPage leagueId="league" me={me} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    expect(await screen.findByText(/Grade balance is enforced/)).toBeInTheDocument();
+    expect(screen.getByText(/Tier caps: A: 2/)).toBeInTheDocument();
+    expect(screen.getByText(/Warning: your assigned or top-preferred practice night is Mon/)).toBeInTheDocument();
+    expect(screen.getByRole("table").rows[1].cells[1]).toHaveTextContent("Commissioner placement");
+    unmount();
+    const admin = { memberships: [{ leagueId: "league", role: "LeagueAdmin" }] };
+    render(<DraftPage leagueId="league" me={admin} />);
+    fireEvent.change(screen.getByLabelText("Season"), { target: { value: "Spring" } });
+    await screen.findByRole("option", { name: "Division D" });
+    fireEvent.change(screen.getByLabelText("Division"), { target: { value: "D" } });
+    await screen.findByRole("button", { name: "Run draft-order lottery" });
+    expect(screen.getByRole("button", { name: "Place coach child" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Undo reason"), { target: { value: "incorrect" } });
+    fireEvent.click(screen.getByRole("button", { name: "Undo last pick" }));
+    await waitFor(() => expect(api.apiFetch).toHaveBeenCalledWith(expect.stringContaining("/draft/control"), expect.objectContaining({ body: JSON.stringify({ action: "undo", expectedPick: 1, reason: "incorrect" }) })));
+  });
 });

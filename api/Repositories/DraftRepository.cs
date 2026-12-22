@@ -80,7 +80,7 @@ public sealed class DraftRepository(TableServiceClient tables) : IDraftRepositor
         {
             var row = (await table.GetEntityAsync<TableEntity>(Constants.Pk.DraftPriorities(league, season, division, user), "rank")).Value;
             var values = new List<string>();
-            foreach (var key in row.Keys.Where(k => k.StartsWith("Data", StringComparison.Ordinal)).OrderBy(k => k == "Data" ? 0 : int.Parse(k[4..])))
+            foreach (var key in row.Keys.Where(k => k == "Data" || (k.StartsWith("Data", StringComparison.Ordinal) && int.TryParse(k[4..], out _))).OrderBy(k => k == "Data" ? 0 : int.Parse(k[4..])))
                 values.AddRange(JsonSerializer.Deserialize<List<string>>(row.GetString(key)!)!);
             var schools = row.TryGetValue("Schools", out var schoolValue) ? JsonSerializer.Deserialize<List<string>>((string)schoolValue)! : [];
             var positions = row.TryGetValue("Positions", out var positionValue) ? JsonSerializer.Deserialize<List<string>>((string)positionValue)! : [];

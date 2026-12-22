@@ -1,4 +1,4 @@
-playerId,name,rank,school,position
-P001,Example Player One,1,Example School A,Pitcher
-P002,Example Player Two,2,Example School B,Catcher
-P003,Example Player Three,3,Example School A,Infield
+playerId,name,rank,school,position,grade,evaluated,evaluationRank,tier,unavailableNight,siblingGroup,coachChildOfTeam
+P001,Example Player One,1,Example School A,Pitcher,4,true,1,A,Mon,,
+P002,Example Player Two,2,Example School B,Catcher,5,true,2,B,,family1,
+P003,Example Player Three,3,Example School A,Infield,4,false,,C,Wed,family1,

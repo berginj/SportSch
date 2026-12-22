@@ -65,6 +65,12 @@ public sealed class DraftFunctions(IDraftService service)
     public Task<HttpResponseData> Control([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "draft/control")] HttpRequestData req)
         => Execute(req, async (season, division, user, context) => await service.ControlAsync(season, division, await req.ReadFromJsonAsync<DraftControlRequest>() ?? throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "Invalid JSON body."), user, context));
 
+    [Function("PlaceDraftPlayer")]
+    [OpenApiOperation(operationId: "PlaceDraftPlayer", tags: new[] { "Draft" })]
+    [OpenApiSecurity("league_id_header", SecuritySchemeType.ApiKey, In = OpenApiSecurityLocationType.Header, Name = "x-league-id")]
+    public Task<HttpResponseData> Place([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "draft/placements")] HttpRequestData req)
+        => Execute(req, async (season, division, user, context) => await service.PlaceAsync(season, division, await req.ReadFromJsonAsync<DraftPlacementRequest>() ?? throw new ApiGuards.HttpError(400, ErrorCodes.BAD_REQUEST, "Invalid JSON body."), user, context));
+
     [Function("ExportDraftRoster")]
     [OpenApiOperation(operationId: "ExportDraftRoster", tags: new[] { "Draft" })]
     [OpenApiSecurity("league_id_header", SecuritySchemeType.ApiKey, In = OpenApiSecurityLocationType.Header, Name = "x-league-id")]
