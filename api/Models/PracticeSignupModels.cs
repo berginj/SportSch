@@ -1,10 +1,11 @@
 namespace GameSwap.Functions.Models;
 
-public record PracticePreferenceOption(string Id, string FieldId, string FieldName, string Date, string StartTime, string EndTime, string Division);
-public record PracticePreference(string TeamId, string TeamName, string Division, List<string> OptionIds, DateTimeOffset UpdatedAt);
+public record PracticePreferenceOption(string Id, string FieldId, string FieldName, string Date, string StartTime, string EndTime, string Division, string? EndsOn = null, bool RecursWeekly = false, string? StartsOn = null);
+public record PracticePreference(string TeamId, string TeamName, string Division, List<string> OptionIds, DateTimeOffset UpdatedAt, string? CoachUserId = null, string? CoachName = null);
 public record PracticePreferenceSave(List<string>? OptionIds);
-public record PracticePreferenceView(string SeasonLabel, List<string> Seasons, string Division, string TeamId, string? Source, DateTimeOffset? AsOf, List<PracticePreferenceOption> Options, List<string> OptionIds, List<PracticePreference> Teams, List<PracticeConflict> Conflicts, List<PracticeAssignment> Assignments);
+public record PracticePreferenceView(string SeasonLabel, List<string> Seasons, string Division, string TeamId, string? Source, DateTimeOffset? AsOf, List<PracticePreferenceOption> Options, List<string> OptionIds, List<PracticePreference> Teams, List<PracticeConflict> Conflicts, List<PracticeAssignment> Assignments, bool Predicted = false, List<string>? Divisions = null);
 public record PracticeConflict(string OptionId, List<string> TeamIds);
+public record PredictedPracticeAllocation(string FieldKey, string Division, string StartsOn, string EndsOn, string DaysOfWeek, string StartTime, string EndTime);
 public record PracticeAssignment(string OptionId, string TeamId, string Division, string AssignedBy, DateTimeOffset AssignedAt);
 public record PracticeAssignmentRequest(string? TeamId, string? Division, string? OptionId, bool Remove = false);
 public record DraftPlayer(string PlayerId, string Name, int? Rank);

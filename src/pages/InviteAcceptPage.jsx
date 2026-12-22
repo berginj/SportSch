@@ -68,7 +68,7 @@ export default function InviteAcceptPage({ invite, me, refreshMe, setLeagueId, o
               You now have access as <b>{result?.role || "member"}</b>.
             </div>
             <button className="btn btn--primary" onClick={finish}>
-              Go to app
+              {result?.role === "Coach" ? "Open practice preferences" : "Go to app"}
             </button>
           </div>
         ) : null}

@@ -59,7 +59,27 @@ describe("practice signup and draft", () => {
     expect(screen.getByText("Team A (D)")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Practice workflows" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Book current space" })).toHaveAttribute("href", "#practice");
-    expect(screen.getByRole("link", { name: "Rank historical preferences" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Rank practice preferences" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("explains predicted patterns and allows pre-team coach preferences and commissioner conflicts", async () => {
+    const predicted = { ...signup, predicted: true, teamId: "", division: "AAA", seasonLabel: "Spring 2027", seasons: ["Spring 2027"], source: "League field availability allocations", options: [{ ...options[0], date: "2027-04-17", endsOn: "2027-06-09", recursWeekly: true }, options[1]], teams: [{ division: "AAA", teamId: "", coachUserId: "coach", coachName: "coach@example.test", optionIds: ["1", "2"] }], conflicts: [{ optionId: "1", teamIds: ["AAA|coach@example.test", "AAA|another@example.test"] }] };
+    api.apiFetch.mockResolvedValue(predicted);
+    const { unmount } = render(<PracticeSignupPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "Coach", team: { division: "AAA" } }] }} />);
+    expect(await screen.findByText(/PREDICTED practice slots: anticipated from the last two years/)).toBeInTheDocument();
+    expect(screen.getByText(/Final assignments come after the county grid is confirmed/)).toBeInTheDocument();
+    expect(screen.getByText(/identify conflicts before the draft and give parents early visibility/)).toBeInTheDocument();
+    expect(screen.getByText(/No team assigned yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Saturdays · 2027-04-17 to 2027-06-09/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add option" })[0]);
+    expect(screen.getByRole("button", { name: "Save ranked preferences" })).toBeEnabled();
+    unmount();
+    render(<PracticeSignupPage leagueId="league" me={{ memberships: [{ leagueId: "league", role: "LeagueAdmin" }] }} />);
+    expect(await screen.findByText(/Conflict:/)).toHaveTextContent("AAA|coach@example.test");
+    expect(screen.getByText("coach@example.test (AAA)")).toBeInTheDocument();
+    expect(screen.getByText(/team not assigned/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Assign to/ })).not.toBeInTheDocument();
   });
 
   it("restores draft context from a shareable URL and remembers changes only for that league", async () => {

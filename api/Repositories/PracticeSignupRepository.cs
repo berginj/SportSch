@@ -10,12 +10,31 @@ public interface IPracticeSignupRepository
 {
     Task<List<PracticePreference>> ListAsync(string league, string season);
     Task SaveAsync(string league, string season, PracticePreference preference);
+    Task DeleteAsync(string league, string season, PracticePreference preference);
+    Task<List<PredictedPracticeAllocation>> AllocationsAsync(string league);
     Task<(List<PracticeAssignment> Items, string? ETag)> AssignmentsAsync(string league, string season);
     Task<bool> SaveAssignmentsAsync(string league, string season, List<PracticeAssignment> assignments, string? etag);
 }
 
 public sealed class PracticeSignupRepository(TableServiceClient tables) : IPracticeSignupRepository
 {
+    public async Task<List<PredictedPracticeAllocation>> AllocationsAsync(string league)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.FieldAvailabilityAllocations);
+        var prefix = $"ALLOC|{league}|";
+        var filter = $"PartitionKey ge '{ApiGuards.EscapeOData(prefix)}' and PartitionKey lt '{ApiGuards.EscapeOData(prefix + "\uffff")}'";
+        var result = new List<PredictedPracticeAllocation>();
+        await foreach (var row in table.QueryAsync<TableEntity>(filter: filter))
+        {
+            if ((row.GetBoolean("IsActive") ?? true) && (row.GetString("SlotType") ?? "").Equals("practice", StringComparison.OrdinalIgnoreCase))
+            {
+                var division = row.GetString("Division") ?? "";
+                if (division == "" || division.Equals("LEAGUE", StringComparison.OrdinalIgnoreCase)) continue;
+                result.Add(new(row.GetString("FieldKey") ?? "", division, row.GetString("StartsOn") ?? "", row.GetString("EndsOn") ?? "", row.GetString("DaysOfWeek") ?? "", row.GetString("StartTimeLocal") ?? "", row.GetString("EndTimeLocal") ?? ""));
+            }
+        }
+        return result;
+    }
     public async Task<List<PracticePreference>> ListAsync(string league, string season)
     {
         var table = await TableClients.GetTableAsync(tables, Constants.Tables.PracticePreferences);
@@ -28,11 +47,18 @@ public sealed class PracticeSignupRepository(TableServiceClient tables) : IPract
     public async Task SaveAsync(string league, string season, PracticePreference preference)
     {
         var table = await TableClients.GetTableAsync(tables, Constants.Tables.PracticePreferences);
-        await table.UpsertEntityAsync(new TableEntity(Constants.Pk.PracticePreferences(league, season), Key(preference.Division, preference.TeamId))
+        await table.UpsertEntityAsync(new TableEntity(Constants.Pk.PracticePreferences(league, season), Key(preference.Division, preference.TeamId, preference.CoachUserId))
         { ["Data"] = JsonSerializer.Serialize(preference) }, TableUpdateMode.Replace);
     }
 
-    public static string Key(string division, string team) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{division.ToUpperInvariant()}|{team.ToUpperInvariant()}")));
+    public async Task DeleteAsync(string league, string season, PracticePreference preference)
+    {
+        var table = await TableClients.GetTableAsync(tables, Constants.Tables.PracticePreferences);
+        try { await table.DeleteEntityAsync(Constants.Pk.PracticePreferences(league, season), Key(preference.Division, preference.TeamId, preference.CoachUserId)); }
+        catch (RequestFailedException e) when (e.Status == 404) { }
+    }
+
+    public static string Key(string division, string team, string? coach = null) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{division.ToUpperInvariant()}|{(string.IsNullOrWhiteSpace(team) ? $"coach:{coach}" : team).ToUpperInvariant()}")));
 
     public async Task<(List<PracticeAssignment> Items, string? ETag)> AssignmentsAsync(string league, string season)
     {

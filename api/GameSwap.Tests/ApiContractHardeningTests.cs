@@ -424,7 +424,7 @@ public class ApiContractHardeningTests
         var invite = new TableEntity("LEAGUEINVITE|league", "invite")
         {
             ["LeagueId"] = "league", ["InviteEmail"] = "coach@example.com", ["Role"] = Constants.Roles.Coach,
-            ["Status"] = "Accepted", ["AcceptedUserId"] = "coach", ["ExpiresUtc"] = DateTimeOffset.UtcNow.AddDays(-1),
+            ["Status"] = "Accepted", ["AcceptedUserId"] = "coach", ["ExpiresUtc"] = DateTimeOffset.UtcNow.AddDays(-1), ["Division"] = "AAA",
         };
         var inviteResponse = new Mock<Response<TableEntity>>();
         inviteResponse.SetupGet(x => x.Value).Returns(invite);
@@ -447,6 +447,9 @@ public class ApiContractHardeningTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = await ReadJsonAsync(response);
         Assert.Equal("Accepted", json.RootElement.GetProperty("data").GetProperty("status").GetString());
+        Assert.EndsWith("#practice-signup", json.RootElement.GetProperty("data").GetProperty("acceptUrl").GetString());
+        Assert.Equal("AAA", json.RootElement.GetProperty("data").GetProperty("team").GetProperty("division").GetString());
+        memberships.Verify(x => x.UpdateEntityAsync(It.Is<TableEntity>(m => m.GetString("Division") == "AAA" && m.GetString("TeamId") == null), It.IsAny<ETag>(), TableUpdateMode.Replace, It.IsAny<CancellationToken>()), Times.Once);
         invites.Verify(x => x.UpdateEntityAsync(It.IsAny<TableEntity>(), It.IsAny<ETag>(), It.IsAny<TableUpdateMode>(), It.IsAny<CancellationToken>()), Times.Never);
         memberships.Verify(x => x.UpdateEntityAsync(It.IsAny<TableEntity>(), It.IsAny<ETag>(), TableUpdateMode.Replace, It.IsAny<CancellationToken>()), Times.Once);
     }

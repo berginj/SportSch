@@ -22,6 +22,7 @@ public class PracticeSignupDraftTests
     private readonly Mock<ITeamRepository> teams = new();
     private readonly Mock<IFieldInventoryImportRepository> inventory = new();
     private readonly Mock<IDivisionRepository> divisions = new();
+    private readonly Mock<IFieldRepository> fields = new();
     private readonly MemoryDraft draft = new();
     private readonly MemoryPreferences preferences = new();
     private readonly CorrelationContext context = CorrelationContext.Create("admin", "league");
@@ -39,10 +40,46 @@ public class PracticeSignupDraftTests
         inventory.Setup(x => x.GetCommitRunsAsync("league")).ReturnsAsync(new List<FieldInventoryCommitRunEntity> { new() { SeasonLabel = "Spring 2026", CreatedAt = DateTimeOffset.UtcNow } });
         inventory.Setup(x => x.GetDivisionAliasesAsync("league")).ReturnsAsync(new List<FieldInventoryDivisionAliasEntity>());
         divisions.Setup(x => x.QueryDivisionsAsync("league")).ReturnsAsync(new List<TableEntity>());
+        fields.Setup(x => x.GetFieldByKeyAsync("league", It.IsAny<string>())).ReturnsAsync((TableEntity?)null);
         inventory.Setup(x => x.GetLiveRecordsAsync("league", "Spring 2026")).ReturnsAsync(new List<FieldInventoryLiveRecordEntity> {
             Record("one", "2026-04-01", "09:00", "13:30"), Record("two", "2026-04-02", "09:00", "10:30"),
             Record("other", "2026-04-03", "09:00", "10:30", "OTHER")
         });
+    }
+
+    [Fact]
+    public async Task PredictedAllocationsAreWeeklyPracticeOnlyAndUnassignedCoachesCanSubmit()
+    {
+        preferences.Allocations.AddRange([
+            new("barcroft/field-3", "D", "2027-04-13", "2027-06-09", "Sat", "09:00", "12:00"),
+            new("highview/field", "D", "2027-03-15", "2027-06-09", "Sun", "09:30", "11:00"),
+            new("other/field", "OTHER", "2027-03-15", "2027-06-09", "Sun", "09:30", "11:00")]);
+        fields.Setup(x => x.GetFieldByKeyAsync("league", "barcroft/field-3")).ReturnsAsync(new TableEntity("p", "r") { ["DisplayName"] = "Barcroft #3" });
+        memberships.Setup(x => x.GetMembershipAsync("unassigned", "league")).ReturnsAsync(Member("Coach", "D", ""));
+        memberships.Setup(x => x.GetMembershipAsync("another", "league")).ReturnsAsync(Member("Coach", "D", ""));
+        var service = Signup();
+        var view = await service.GetAsync(null, "unassigned", context);
+        Assert.Equal("Spring 2027", view.SeasonLabel);
+        Assert.True(view.Predicted);
+        Assert.Equal(3, view.Options.Count);
+        Assert.Equal("Barcroft #3", view.Options.First(x => x.FieldId == "barcroft/field-3").FieldName);
+        Assert.Equal("2027-04-17", view.Options.First(x => x.FieldId == "barcroft/field-3").Date);
+        Assert.True(view.Options.All(x => x.RecursWeekly && x.EndsOn == "2027-06-09"));
+        var ids = view.Options.Take(2).Select(x => x.Id).ToList();
+        await service.SaveAsync(view.SeasonLabel, new(ids), "unassigned", context);
+        await service.SaveAsync(view.SeasonLabel, new(ids), "another", context);
+        var admin = await service.GetAsync(view.SeasonLabel, "admin", context);
+        Assert.Equal(2, admin.Teams.Count);
+        Assert.All(admin.Teams, p => Assert.Equal("", p.TeamId));
+        Assert.Equal(2, admin.Conflicts.Count);
+        Assert.All(admin.Conflicts, c => Assert.Equal(2, c.TeamIds.Count));
+        Assert.Equal(ids, (await service.GetAsync(view.SeasonLabel, "unassigned", context)).OptionIds);
+        Assert.Empty((await service.GetAsync(view.SeasonLabel, "a", context)).OptionIds);
+        await Assert.ThrowsAsync<ApiGuards.HttpError>(() => service.SaveAsync(view.SeasonLabel, new([ids[0], ids[0]]), "unassigned", context));
+        memberships.Setup(x => x.GetMembershipAsync("unassigned", "league")).ReturnsAsync(Member("Coach", "D", "A"));
+        await service.SaveAsync(view.SeasonLabel, new(ids), "unassigned", context);
+        Assert.Equal(2, (await service.GetAsync(view.SeasonLabel, "admin", context)).Teams.Count);
+        Assert.Contains((await service.GetAsync(view.SeasonLabel, "admin", context)).Teams, p => p.TeamId == "A" && p.CoachUserId == "unassigned");
     }
 
     [Fact]
@@ -183,7 +220,7 @@ public class PracticeSignupDraftTests
         writer.Write(content);
     }
 
-    private PracticeSignupService Signup() => new(preferences, inventory.Object, memberships.Object, teams.Object, divisions.Object);
+    private PracticeSignupService Signup() => new(preferences, inventory.Object, memberships.Object, teams.Object, divisions.Object, fields.Object);
     private DraftService Draft() => new(draft, memberships.Object, teams.Object);
     private static TableEntity Member(string role, string division, string team) => new("u", "league") { ["Role"] = role, ["Division"] = division, ["TeamId"] = team };
     private static TableEntity Team(string id) => new("p", id) { ["Name"] = id };
@@ -192,10 +229,13 @@ public class PracticeSignupDraftTests
     private sealed class MemoryPreferences : IPracticeSignupRepository
     {
         public List<PracticePreference> Items { get; } = [];
+        public List<PredictedPracticeAllocation> Allocations { get; } = [];
         private List<PracticeAssignment> assignments = [];
         private int revision;
         public Task<List<PracticePreference>> ListAsync(string league, string season) => Task.FromResult(Items.ToList());
-        public Task SaveAsync(string league, string season, PracticePreference preference) { Items.RemoveAll(x => x.TeamId == preference.TeamId); Items.Add(preference); return Task.CompletedTask; }
+        public Task<List<PredictedPracticeAllocation>> AllocationsAsync(string league) => Task.FromResult(Allocations.ToList());
+        public Task SaveAsync(string league, string season, PracticePreference preference) { Items.RemoveAll(x => x.Division == preference.Division && (string.IsNullOrWhiteSpace(preference.TeamId) ? x.CoachUserId == preference.CoachUserId && x.TeamId == "" : x.TeamId == preference.TeamId)); Items.Add(preference); return Task.CompletedTask; }
+        public Task DeleteAsync(string league, string season, PracticePreference preference) { Items.Remove(preference); return Task.CompletedTask; }
         public Task<(List<PracticeAssignment> Items, string? ETag)> AssignmentsAsync(string league, string season) => Task.FromResult((assignments.ToList(), revision == 0 ? null : revision.ToString()));
         public Task<bool> SaveAssignmentsAsync(string league, string season, List<PracticeAssignment> values, string? etag) { if ((revision == 0 ? null : revision.ToString()) != etag) return Task.FromResult(false); assignments = values.ToList(); revision++; return Task.FromResult(true); }
     }

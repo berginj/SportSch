@@ -16,7 +16,7 @@ public sealed class PracticeSignupFunctions(IPracticeSignupService service)
     [OpenApiOperation(operationId: "GetPracticeSignup", tags: new[] { "Practice Signup" })]
     [OpenApiSecurity("league_id_header", SecuritySchemeType.ApiKey, In = OpenApiSecurityLocationType.Header, Name = "x-league-id")]
     public async Task<HttpResponseData> Get([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "practice-signup")] HttpRequestData req)
-        => await Execute(req, async () => await service.GetAsync(ApiGuards.GetQueryParam(req, "season"), IdentityUtil.GetMe(req).UserId, CorrelationContext.FromRequest(req, ApiGuards.RequireLeagueId(req))));
+        => await Execute(req, async () => await service.GetAsync(ApiGuards.GetQueryParam(req, "season"), IdentityUtil.GetMe(req).UserId, CorrelationContext.FromRequest(req, ApiGuards.RequireLeagueId(req)), ApiGuards.GetQueryParam(req, "division")));
 
     [Function("SavePracticeSignup")]
     [OpenApiOperation(operationId: "SavePracticeSignup", tags: new[] { "Practice Signup" })]

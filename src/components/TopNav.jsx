@@ -159,14 +159,14 @@ export default function TopNav({ tab, setTab, me, leagueId, setLeagueId, theme =
               className={tab === "practice" || tab === "practice-signup" ? "tab tab--active" : "tab"}
               onClick={() => setTab("practice")}
               disabled={!hasLeagues}
-              title="Book current practice space or rank historical preferences"
+              title="Book current practice space or rank practice preferences"
               aria-current={tab === "practice" || tab === "practice-signup" ? "page" : undefined}
             >
               Practice
             </button>
           )}
           {canManage && !isCoach && (
-            <button className={tab === "practice-signup" ? "tab tab--active" : "tab"} onClick={() => setTab("practice-signup")} disabled={!hasLeagues} title="Review historical practice preferences" aria-current={tab === "practice-signup" ? "page" : undefined}>Practice signup</button>
+            <button className={tab === "practice-signup" ? "tab tab--active" : "tab"} onClick={() => setTab("practice-signup")} disabled={!hasLeagues} title="Review practice preferences" aria-current={tab === "practice-signup" ? "page" : undefined}>Practice signup</button>
           )}
           {(isCoach || canManage) && (
             <button className={tab === "draft" ? "tab tab--active" : "tab"} onClick={() => setTab("draft")} disabled={!hasLeagues} title="Player draft board" aria-current={tab === "draft" ? "page" : undefined}>Draft</button>

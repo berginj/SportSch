@@ -26,13 +26,15 @@ This document describes the normalized practice-space workflow now used by the a
   - request auto-approve or commissioner-review space
   - move an active request to another normalized block
   - cancel a pending or approved request
-  - the Practice navigation is shared with historical preferences; `Book current space` and `Rank historical preferences` switch between distinct workflows without implying a reservation
+  - the Practice navigation is shared with practice preferences; `Book current space` and `Rank practice preferences` switch between distinct workflows without implying a reservation
 - `Coach Onboarding`
   - hands coaches off to the Practice Portal
   - shows current normalized practice request status
 - `Practice signup` (`#practice-signup`)
-  - coaches choose exactly 2–3 distinct historical options in priority order; saved preferences can be reordered, replaced or removed
-  - commissioners see team priorities for the selected historical season
+  - coaches choose exactly 2–3 distinct options in priority order; saved preferences can be reordered, replaced or removed, including before team assignment when a coach has a division
+  - active division-scoped `practice` rows in `GameSwapFieldAvailabilityAllocations` supply predicted weekly 90-minute patterns (first occurrence and date range shown); game allocations and league-wide allocations are excluded. Season labels derive from the allocation start date (for example, March 2027 is `Spring 2027`); historical committed inventory remains the fallback for seasons without matching allocations.
+  - guidance explicitly says the slots are PREDICTED from the last two years of field availability, not confirmed; final assignments follow county-grid confirmation. Submit before the season to identify conflicts before the draft and give parents early visibility.
+  - commissioners see team and unassigned-coach priorities and conflicts for the selected season/division; an unassigned coach's preferences are tied to their authenticated user and division, not a fabricated team. Assignment remains explicit and requires a real team.
   - the existing `Manage -> Field Inventory Import` is the actual ingest surface; upload the county `.xlsx`, select/preview tabs, map fields, stage and explicitly commit for a historical season. The bundled `docs/2026 AGSA Spring Field Grid (1).xlsx` is an example only, not a league dataset.
   - source and import date are shown; historical options are not guarantees of current availability and never mutate `GameSwapSlots` or practice requests
 - `Draft` (`#draft`)
@@ -45,9 +47,9 @@ This document describes the normalized practice-space workflow now used by the a
 
 ## Signup and Draft API / Storage
 
-- `GET/PUT /api/practice-signup?season=<label>` returns/saves `{ optionIds }`; coaches must have an assigned division/team. Admins can read team priorities but cannot save another team's choice. Success uses `{ data: ... }`.
+- `GET/PUT /api/practice-signup?season=<label>` returns/saves `{ optionIds }`; coaches must have an assigned division but may submit without a team. Commissioners can filter with `&division=<code>` and read team/coach priorities but cannot save another team's choice. Success uses `{ data: ... }`.
 - `GET/PUT /api/draft?season=<label>&division=<code>` reads/configures `{ teamIds, rounds }`; `POST /api/draft/roster` imports multipart field `file`; `POST /api/draft/start` starts; `POST /api/draft/picks` takes `{ playerId, expectedPick }`; `PUT /api/draft/priorities` takes `{ playerIds }`. All require `x-league-id`.
-- `GameSwapPracticePreferences`: PK `PRACPREF|{leagueId}|{seasonHash}`, RK hash of division/team; JSON preference.
+- `GameSwapPracticePreferences`: PK `PRACPREF|{leagueId}|{seasonHash}`, RK hash of division/team (or division plus `coach:{userId}` when unassigned); JSON preference. Existing team rows are preserved; when a coach later receives a team and resaves, their unassigned row is migrated to the team key.
 - `GameSwapDraftBoards`: PK `DRAFT|{leagueId}|{seasonHash}|{division}`, RK `board`; single ETag-protected JSON board with order/picks (max 150 picks).
 - `GameSwapDraftPlayers`: PK `DRAFTPLAYER|{leagueId}|{importId}`, RK hash of player ID; validated roster published via board pointer. `GameSwapDraftPriorities`: PK `DRAFTPRIORITY|{leagueId}|{seasonHash}|{division}|{userId}`, RK `rank`.
 
@@ -56,6 +58,7 @@ This document describes the normalized practice-space workflow now used by the a
 - `POST /api/draft/control` accepts `{ action: "pause"|"resume"|"skip", expectedPick }`; skip requires the current pick and records the commissioner, visible `skipped` state and time without auto-picking. Pause blocks picks until resume. `GET /api/draft/export?season=...&division=...&teamId=...` returns `{ data: { csv } }`; commissioners may export any participating team, coaches only their own.
 - `POST /api/practice-signup/assignments?season=...` accepts `{ teamId, division, optionId, remove? }` (commissioner only). The team must have ranked the option. The server rejects duplicate or overlapping field/date/time assignments across teams; commissioner removal is explicit. The assignment row is stored under `GameSwapPracticePreferences` RK `assignments` and never mutates `GameSwapSlots`.
 - Commissioners see preference conflicts for shared/overlapping historical options; coaches see only their own historical assignments. No automatic allocation policy exists.
+- Coach invites: in Manage → Invites select league `AGSA`, role `Coach`, division `AAA` (Ponytail / 10U), leave Team ID blank before the draft, create and copy the generated invite. The returned URL is `https://green-meadow-08081740f.1.azurestaticapps.net/?inviteId=<generated>&leagueId=AGSA#practice-signup`; sign-in preserves the destination. No invite or email is sent automatically by this workflow.
 - Deployment/rollback: GitHub Actions workflow `Azure Static Web Apps CI/CD` deploys `main`; inspect its run and health URL before pilot. If a deployed revision regresses, revert the feature commit in an isolated worktree and fast-forward `main`; redeploy and recheck the application, API and table access. Table names/data are additive; do not delete them as rollback. Restore league data only from an authorized backup through the existing league-backup workflow; do not run restore without explicit authorization.
 - Live sign-in/email and Azure monitoring alerts require an authenticated operator session. The Azure CLI token was expired due to inactivity; no authentication or production mutation was attempted. Verify GitHub Actions, production health, sign-in and SendGrid delivery independently before declaring a real pilot. The bundled county workbook and sample roster are examples only.
 

@@ -73,10 +73,10 @@ public class LeagueInvitesFunctions
             {
                 if (!string.IsNullOrWhiteSpace(teamDivision) || !string.IsNullOrWhiteSpace(teamId))
                 {
-                    if (string.IsNullOrWhiteSpace(teamDivision) || string.IsNullOrWhiteSpace(teamId))
-                        return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "team.division and team.teamId are required together.");
-                    ApiGuards.EnsureValidTableKeyPart("division", teamDivision);
-                    ApiGuards.EnsureValidTableKeyPart("teamId", teamId);
+                    if (string.IsNullOrWhiteSpace(teamDivision) && !string.IsNullOrWhiteSpace(teamId))
+                        return ApiResponses.Error(req, HttpStatusCode.BadRequest, ErrorCodes.BAD_REQUEST, "team.division is required when a team is selected.");
+                    if (!string.IsNullOrWhiteSpace(teamDivision)) ApiGuards.EnsureValidTableKeyPart("division", teamDivision);
+                    if (!string.IsNullOrWhiteSpace(teamId)) ApiGuards.EnsureValidTableKeyPart("teamId", teamId);
                 }
             }
             else
@@ -197,11 +197,8 @@ public class LeagueInvitesFunctions
                 {
                     var division = (e.GetString("Division") ?? "").Trim();
                     var teamId = (e.GetString("TeamId") ?? "").Trim();
-                    if (!string.IsNullOrWhiteSpace(division) && !string.IsNullOrWhiteSpace(teamId))
-                    {
-                        mem["Division"] = division;
-                        mem["TeamId"] = teamId;
-                    }
+                    if (!string.IsNullOrWhiteSpace(division)) mem["Division"] = division;
+                    if (!string.IsNullOrWhiteSpace(teamId)) mem["TeamId"] = teamId;
                 }
 
                 await SaveCanonicalMembershipAsync(memberships, mem);
@@ -236,7 +233,7 @@ public class LeagueInvitesFunctions
     {
         var division = (e.GetString("Division") ?? "").Trim();
         var teamId = (e.GetString("TeamId") ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(division) || string.IsNullOrWhiteSpace(teamId)) return null;
+        if (string.IsNullOrWhiteSpace(division)) return null;
         return new InviteTeam(division, teamId);
     }
 
@@ -244,7 +241,7 @@ public class LeagueInvitesFunctions
     {
         var role = (invite?.GetString("Role") ?? "").Trim();
         var fragment = string.Equals(role, Constants.Roles.Coach, StringComparison.OrdinalIgnoreCase)
-            ? "coach-setup"
+            ? "practice-signup"
             : "";
         var baseUri = new UriBuilder(req.Url)
         {

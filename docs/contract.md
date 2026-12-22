@@ -38,7 +38,7 @@ Use these alongside this API contract for workflow-critical behavior:
 - Membership coach assignment uses nested `team: { division, teamId }`.
 - Fields use `FieldName`; `displayName` is the UI-facing composite label when present.
 - Practice portal one-off enablement is division-scoped.
-- Practice signup stores ranked historical preferences separately from current practice bookings; it never reserves a slot.
+- Practice signup stores ranked predicted or historical preferences separately from current practice bookings; it never reserves a slot. Predicted options are weekly 90-minute patterns from active division-scoped practice allocations; the page says they are anticipated from the last two years and final assignments follow county-grid confirmation.
 - Drafts are season/division scoped. Commissioners configure teams and explicit order and import only `playerId,name,rank`; coaches have private ranked priorities and can pick only for their assigned team on its turn.
 - Draft commissioners can pause/resume and explicitly skip a missed turn; skipped turns remain visible with commissioner attribution and never select a player. Team roster CSV export is commissioner or own-team coach scoped.
 - Practice assignment is commissioner-only and explicit; shared/overlapping historical options are conflicted and never mutate current `GameSwapSlots`.
@@ -985,7 +985,7 @@ Response
     "role": "Coach",
     "status": "Sent",
     "team": { "division": "10U", "teamId": "TIGERS" },
-    "acceptUrl": "https://<app>/?inviteId=...&leagueId=ARL#coach-setup"
+    "acceptUrl": "https://<app>/?inviteId=...&leagueId=ARL#practice-signup"
   }
 }
 ```
@@ -993,7 +993,7 @@ Response
 ### POST /invites/accept
 Header: x-league-id
 Accepts an invite using the invite id from the magic link and the league scope from the request header.
-Requires a signed-in identity. Acceptance is idempotent for the same user; retrying does not consume the invite again and still ensures membership exists. The UI retains the invite destination hash after acceptance, and copied invite links use the current application origin.
+Requires a signed-in identity. Acceptance is idempotent for the same user; retrying does not consume the invite again and still ensures membership exists. The UI retains the invite destination hash after acceptance, and copied invite links use the current application origin. Coach invites land on `#practice-signup`; `team` may contain only `division` so coaches can submit before a team is assigned.
 
 Body
 ```json

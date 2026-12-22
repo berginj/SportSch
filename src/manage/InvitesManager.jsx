@@ -107,14 +107,14 @@ export default function InvitesManager({ leagueId, me }) {
     if (!inviteEmail.trim()) return setErr("Email is required.");
 
     const isCoach = inviteRole === ROLE.COACH;
-    if (isCoach && ((teamDivision && !teamId) || (!teamDivision && teamId)))
-      return setErr("Team assignment requires both division and teamId.");
+    if (isCoach && !teamDivision && teamId)
+      return setErr("Select a division when assigning a team.");
 
     const payload = {
       inviteEmail: inviteEmail.trim(),
       role: inviteRole,
       expiresHours: expiresHours ? Number(expiresHours) : undefined,
-      team: isCoach && teamDivision && teamId ? { division: teamDivision.trim(), teamId: teamId.trim() } : null,
+      team: isCoach && teamDivision ? { division: teamDivision.trim(), ...(teamId ? { teamId: teamId.trim() } : {}) } : null,
     };
 
     setBusy(true);
@@ -205,8 +205,8 @@ export default function InvitesManager({ leagueId, me }) {
             </label>
             {inviteRole === ROLE.COACH ? (
               <>
-                <label title="Optional division for coach assignment.">
-                  Team division (optional)
+                <label title="Select a division to let a coach submit preferences before team assignment.">
+                  Division (optional; needed for practice preferences)
                   <select
                     value={teamDivision}
                     onChange={(e) => setTeamDivision(e.target.value)}
@@ -218,8 +218,8 @@ export default function InvitesManager({ leagueId, me }) {
                     ))}
                   </select>
                 </label>
-                <label title="Optional team ID for coach assignment.">
-                  Team ID (optional)
+                <label title="Leave blank to invite a coach before the draft.">
+                  Team ID (optional; leave blank before draft)
                   <select
                     value={teamId}
                     onChange={(e) => setTeamId(e.target.value)}
@@ -246,7 +246,7 @@ export default function InvitesManager({ leagueId, me }) {
             <div className="card mt-3">
               <div className="font-bold mb-2">Magic link</div>
               <div className="subtle mb-2">
-                Send this link to the recipient. They will sign in and immediately receive access.
+                Send this link to the recipient. Coaches land on predicted practice preferences after sign-in; they can submit before a team is assigned.
               </div>
               <div className="row">
                 <input value={inviteUrl} readOnly />
