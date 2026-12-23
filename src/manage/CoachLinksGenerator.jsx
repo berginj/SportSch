@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback } from "react";
 import { useLeagueApi } from "../lib/useLeagueApi";
 import Toast from "../components/Toast";
 
+const SHORTEN_BATCH_SIZE = 500;
+
 /**
  * Coach Onboarding Links Generator
  *
@@ -20,6 +22,9 @@ export default function CoachLinksGenerator({ leagueId }) {
   const [toast, setToast] = useState(null);
   const [divisionFilter, setDivisionFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [shortLinks, setShortLinks] = useState({});
+  const [shortening, setShortening] = useState(false);
+  const [shortenNotice, setShortenNotice] = useState(null);
 
   const loadTeams = useCallback(async () => {
     if (!leagueId) return;
@@ -46,8 +51,60 @@ export default function CoachLinksGenerator({ leagueId }) {
     return `${baseUrl}/?leagueId=${encodeURIComponent(leagueId)}&teamId=${encodeURIComponent(team.teamId)}#coach-setup`;
   }
 
-  function copyLink(team) {
+  // Bitly short link when one was created, otherwise the canonical full link.
+  function shareLink(team) {
     const link = generateLink(team);
+    return shortLinks[link] || link;
+  }
+
+  async function createShortLinks() {
+    const urls = [...new Set(getFilteredTeams().map(generateLink))];
+    if (urls.length === 0) return;
+
+    setShortening(true);
+    setShortenNotice(null);
+    try {
+      const next = {};
+      let configured = true;
+      let failed = 0;
+      for (let i = 0; i < urls.length; i += SHORTEN_BATCH_SIZE) {
+        const res = await apiFetch("/api/share-links/shorten", {
+          method: "POST",
+          body: JSON.stringify({ urls: urls.slice(i, i + SHORTEN_BATCH_SIZE) }),
+        });
+        if (res?.configured === false) configured = false;
+        for (const item of Array.isArray(res?.items) ? res.items : []) {
+          if (item?.shortened && item.shortUrl) next[item.url] = item.shortUrl;
+          else failed += 1;
+        }
+      }
+      setShortLinks((prev) => ({ ...prev, ...next }));
+
+      if (!configured) {
+        setShortenNotice({
+          tone: "warning",
+          message: "Bitly short links are not configured for this deployment (BITLY_ACCESS_TOKEN). Full links are shown instead.",
+        });
+      } else if (failed > 0) {
+        setShortenNotice({
+          tone: "warning",
+          message: `${failed} of ${urls.length} links could not be shortened by Bitly. Full links are used for those teams; try again later.`,
+        });
+      } else {
+        setToast({ tone: "success", message: `Created ${urls.length} Bitly short links` });
+      }
+    } catch (err) {
+      setShortenNotice({
+        tone: "error",
+        message: `Could not create short links: ${err?.message || "request failed"}. Full links are shown instead.`,
+      });
+    } finally {
+      setShortening(false);
+    }
+  }
+
+  function copyLink(team) {
+    const link = shareLink(team);
     navigator.clipboard
       .writeText(link)
       .then(() => {
@@ -62,13 +119,12 @@ export default function CoachLinksGenerator({ leagueId }) {
     const filtered = getFilteredTeams();
     const links = filtered
       .map((team) => {
-        const link = generateLink(team);
         const email = team.primaryContact?.email || "";
-        return `${team.name || team.teamId},${team.division},${email},${link}`;
+        return `${team.name || team.teamId},${team.division},${email},${shareLink(team)},${generateLink(team)}`;
       })
       .join("\n");
 
-    const csv = `Team Name,Division,Coach Email,Onboarding Link\n${links}`;
+    const csv = `Team Name,Division,Coach Email,Onboarding Link,Full Link\n${links}`;
 
     navigator.clipboard
       .writeText(csv)
@@ -83,13 +139,12 @@ export default function CoachLinksGenerator({ leagueId }) {
   function downloadCSV() {
     const filtered = getFilteredTeams();
     const rows = filtered.map((team) => {
-      const link = generateLink(team);
       const name = (team.name || team.teamId).replace(/"/g, '""');
       const email = (team.primaryContact?.email || "").replace(/"/g, '""');
-      return `"${name}","${team.division}","${email}","${link}"`;
+      return `"${name}","${team.division}","${email}","${shareLink(team)}","${generateLink(team)}"`;
     });
 
-    const csv = `Team Name,Division,Coach Email,Onboarding Link\n${rows.join("\n")}`;
+    const csv = `Team Name,Division,Coach Email,Onboarding Link,Full Link\n${rows.join("\n")}`;
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -183,6 +238,14 @@ export default function CoachLinksGenerator({ leagueId }) {
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto sm:ml-auto">
+          <button
+            className="btn btn--sm"
+            onClick={createShortLinks}
+            disabled={filteredTeams.length === 0 || shortening}
+            title="Create Bitly short links for the teams shown"
+          >
+            {shortening ? "Creating Short Links..." : "Create Short Links"}
+          </button>
           <button className="btn btn--sm" onClick={copyAllLinks} disabled={filteredTeams.length === 0}>
             Copy All as CSV
           </button>
@@ -192,12 +255,18 @@ export default function CoachLinksGenerator({ leagueId }) {
         </div>
       </div>
 
+      {shortenNotice ? (
+        <div className={`callout callout--${shortenNotice.tone} mb-4`} role="status">
+          {shortenNotice.message}
+        </div>
+      ) : null}
+
       {filteredTeams.length === 0 ? (
         <div className="text-center py-8 muted">No teams match the current filters</div>
       ) : (
         <div className="space-y-3">
           {filteredTeams.map((team) => {
-            const link = generateLink(team);
+            const link = shareLink(team);
             const hasContact = team.primaryContact?.email;
 
             return (

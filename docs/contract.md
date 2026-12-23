@@ -564,6 +564,7 @@ the notes for required headers or roles.
 | GET | /users | `Functions/AdminUsersFunctions.cs` | Global admin list users. |
 | POST | /users | `Functions/AdminUsersFunctions.cs` | Global admin upsert user profile + home role. |
 | POST | /invites/accept | `Functions/LeagueInvitesFunctions.cs` | Accept invite. |
+| POST | /share-links/shorten | `Functions/ShareLinksFunctions.cs` | Bitly short links for coach onboarding links only (requires `x-league-id`, LeagueAdmin). See section 4d. |
 | GET | /memberships | `Functions/MembershipsFunctions.cs` | List memberships (requires `x-league-id`, LeagueAdmin). Global admins can use `all=true` to list across leagues. |
 | PATCH | /memberships/{userId} | `Functions/MembershipsFunctions.cs` | Update membership (requires `x-league-id`, LeagueAdmin). |
 | GET | /divisions | `Functions/DivisionsFunctions.cs` | List divisions (requires `x-league-id`). |
@@ -1007,6 +1008,40 @@ Response
 ```json
 { "data": { "leagueId": "ARL", "status": "Accepted" } }
 ```
+
+Invite `acceptUrl` values are never sent to a link shortener: `inviteId` acts as a bearer token, so invite links stay canonical.
+
+---
+
+## 4d) Share links (admin)
+
+### POST /share-links/shorten (league-scoped)
+Header: x-league-id
+Requires: LeagueAdmin or global admin.
+
+Creates Bitly short links for coach onboarding links on demand. Only URLs shaped exactly `https://<app host>/?leagueId=<x-league-id>&teamId=<team>#coach-setup` are accepted (loopback `http` is allowed for local dev; extra hosts via `GAMESWAP_SHARE_LINK_HOSTS`). Any other URL, including invite links or URLs with extra query parameters, fails the whole request with `400 INVALID_INPUT` and nothing is sent to Bitly. At most 500 URLs per request; duplicates are collapsed.
+
+Body
+```json
+{ "urls": ["https://<app>/?leagueId=ARL&teamId=TIGERS#coach-setup"] }
+```
+
+Response
+```json
+{
+  "data": {
+    "configured": true,
+    "provider": "bitly",
+    "items": [
+      { "url": "https://<app>/?leagueId=ARL&teamId=TIGERS#coach-setup", "shortUrl": "https://bit.ly/abc123", "shortened": true, "reason": null }
+    ]
+  }
+}
+```
+
+- `configured: false` (no `BITLY_ACCESS_TOKEN`): every item has `shortened: false`, `shortUrl: null`, `reason: "BITLY_NOT_CONFIGURED"`; clients keep the full URL.
+- Per-link Bitly failure: that item has `shortened: false`, `reason: "BITLY_UNAVAILABLE"`; clients keep the full URL and tell the admin.
+- Configuration and exclusions: `docs/coach-onboarding.md#bitly-short-links`.
 
 ---
 

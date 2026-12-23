@@ -7,6 +7,11 @@
 
     "SENDGRID_API_KEY": "your-sendgrid-api-key-here",
     "EMAIL_FROM_ADDRESS": "noreply@gameswap.app",
-    "EMAIL_FROM_NAME": "GameSwap"
+    "EMAIL_FROM_NAME": "GameSwap",
+
+    "BITLY_ACCESS_TOKEN": "",
+    "BITLY_GROUP_GUID": "",
+    "BITLY_DOMAIN": "",
+    "GAMESWAP_SHARE_LINK_HOSTS": ""
   }
 }

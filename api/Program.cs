@@ -23,7 +23,9 @@ var host = new HostBuilder()
             "Microsoft.Extensions.Logging.ApplicationInsights.ApplicationInsightsLoggerProvider",
             "GameSwap.Functions", LogLevel.Information, null)));
         services.AddHttpClient();
+        services.AddHttpClient(BitlyShortLinkProvider.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IShortLinkProvider, BitlyShortLinkProvider>();
 
         // Table Storage client
         var tableServiceClient = GameSwap.Functions.Storage.TableClients.CreateServiceClient(context.Configuration);
@@ -72,6 +74,7 @@ var host = new HostBuilder()
         services.AddScoped<IFieldInventoryImportService, FieldInventoryImportService>();
         services.AddScoped<IFieldInventoryPracticeService, FieldInventoryPracticeService>();
         services.AddScoped<IPracticeAvailabilityService, PracticeAvailabilityService>();
+        services.AddScoped<IShareLinkService, ShareLinkService>();
 
         // Umpire Management Services
         services.AddScoped<IUmpireService, UmpireService>();
